@@ -84,3 +84,11 @@ assistant:
 改动 5 文件 +282−75（144 行为单测），全部在 packages/ui。走轻量 CR：diff 快照 + 只读评审子代理，结论 Go-with-fixes。P1 一条：后台任务结果轮被中断且正文后还有工具行时，半截正文会画两遍（ConversationBackgroundResultWork 直接画 unit.latestAssistantTextRow，而 segments 层已把它划进历史）——修为正文不在 assistantHistoryRows 时才单独画。P2：spec 漂移（引用了已删的 createRenderUnitHistoryOpenResolver、用例数）、后台结果轮「运行中保持展开」与实现不符、该分支零自动化覆盖。修复后复审又抓到一处：Collapsible 被绑成 open={historyOpen}，运行中面板始终收起而箭头显示展开——改为 open={open}。教训：受控 Collapsible 同时有 defaultOpen 语义和本地 state 时，open / data 属性 / 箭头三处要用同一个值；每次修完都要让评审员再看一眼修复本身。记录在 features/interrupted-turn-history-collapse/cr-review-notes.md。
 
 留给用户拍板：① 正文非最后一行的中断回合不再有分叉/重试入口；② 分享页里只有工具调用的回合现在默认收起。
+
+user:
+保持现状就行，接受。合并 omz-publish
+
+assistant:
+用户拍板「中断且半截正文在前」的回合不保留分叉/重试入口。按 omz-publish 流程发布 v1.0.41：功能分支两个提交（fix(ui) + docs(apm)）→ --no-ff 合入 main → CHANGELOG 手写 1.0.41 段（变更 3 条 / 验证 / 已知 3 条）→ 根 package.json 1.0.40→1.0.41 → chore(release) 提交 → tag v1.0.41 → 推 tag 触发 Release Desktop → 推 main。main 上门禁：typecheck 0、lint 0 error、architecture 0 违规、test:v4-perf 仅 1 条失败——bootstrap 的 test-mc-upstream-surface「上游接触面只减不增」，指向的 server-operations.ts 自 v1.0.40 起未改（1e4e1ccb 的一行注释触发），是发布前就红的既有问题，未在本次处理。
+注意：gh 默认解析到上游仓库 zai-org/ZCode，查本仓的 run 必须带 -R bloodycrownD/oh-my-zcode。仓库里的 v1.1.x / v3.x tag 属于 archive 分支线，不在 main 历史里，版本号以 main 的 CHANGELOG 为准。
+Release Desktop run 46669675463 success（约 35 分钟），v1.0.41 Release 10 个资产齐全（mac arm64/x64 dmg+zip、win exe+zip、linux AppImage/deb/rpm/pacman），正文含变更/验证/已知三节。
