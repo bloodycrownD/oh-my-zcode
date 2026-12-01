@@ -82,7 +82,7 @@ function groupConversationRowsIntoDraftTurns(rows: readonly ConversationRow[]): 
  * 逻辑上就是这条三段式字符串，只是把 turnId 提升成外层键以便失效集与缓存同源、
  * 且不必在清理时反向解析字符串。
  *
- * `sessionPhase` 必须入键：`resolveTurnRunning` 与 `shouldForceOpenAbnormalHistory`
+ * `sessionPhase` 必须入键：`resolveTurnRunning` 与 `isInterruptedTurn` / `shouldForceOpenFailedHistory`
  * 都读它（无 turnHeader 的冷恢复尾窗靠它裁决终态），phase 迁移即整轮语义变化。
  * `nowMs` 反而不入键——计时已由 `WorkingDurationText` 局部 tick 承担，构建器不再收该实参。
  *

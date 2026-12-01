@@ -1273,3 +1273,149 @@ test("G-1 翻页途中 store 关闭：第二页之前就停，已取到的第一
   assert.deepEqual(scripted.cursors, [undefined], "关掉之后不该再发第二次查询");
   assert.deepEqual(result.entries, [], "中止不写状态，已取到的条目也不能提交");
 });
+
+// ---------------------------------------------------------------------------
+// 过程历史默认展开判定：中断终态（直接发送抢占 / 手动停止）一律收起
+// ---------------------------------------------------------------------------
+
+/** 一个只有工具调用、没有最终正文的中断轮：条件③「单段无正文」唯一会命中的形状。 */
+function interruptedToolsOnlyTurn(baseRowId: number, turnId: string): ConversationRow[] {
+  return [
+    turnHeader(baseRowId, turnId, "completedInterrupted"),
+    userRow(baseRowId + 1, turnId, `问 ${turnId}`),
+    toolRow(baseRowId + 2, turnId),
+  ];
+}
+
+test("中断终态的工具轮过程历史默认收起（不再强制展开）", () => {
+  const units = buildConversationTurnRenderUnits(interruptedToolsOnlyTurn(1, "turn-a"), {
+    scopeKey: "sess-collapse",
+  });
+  const lastSegment = units[0]?.workSegments?.at(-1);
+  assert.ok(lastSegment, "工具轮必须物化出工作段");
+  assert.equal(lastSegment.workStatus?.state, "interrupted");
+  assert.equal(lastSegment.assistantHistoryDefaultOpen, false);
+  assert.equal(units[0]?.assistantHistoryDefaultOpen, false);
+});
+
+test("中断终态保留了未完成正文时同样收起", () => {
+  const rows = [
+    turnHeader(1, "turn-a", "completedInterrupted"),
+    userRow(2, "turn-a", "问"),
+    conversationRowSchema.parse({
+      rowId: 3,
+      turnId: "turn-a",
+      createdAt: BASE_TS + 3,
+      createdAtSeq: 3,
+      kind: "assistantText",
+      text: "写到一半",
+      state: "interrupted",
+    }),
+  ];
+  const units = buildConversationTurnRenderUnits(rows, { scopeKey: "sess-collapse" });
+  assert.equal(units[0]?.assistantHistoryDefaultOpen, false);
+  assert.equal(units[0]?.workSegments?.at(-1)?.assistantHistoryDefaultOpen, false);
+});
+
+test("failed 终态仍然强制展开过程历史", () => {
+  const rows = [
+    turnHeader(1, "turn-a", "failed"),
+    userRow(2, "turn-a", "问"),
+    toolRow(3, "turn-a"),
+  ];
+  const units = buildConversationTurnRenderUnits(rows, { scopeKey: "sess-collapse" });
+  assert.equal(units[0]?.workSegments?.at(-1)?.workStatus?.state, "completed");
+  assert.equal(units[0]?.workSegments?.at(-1)?.assistantHistoryDefaultOpen, true);
+});
+
+test("冷恢复尾窗缺 turnHeader：completedInterrupted 收起、error 仍展开", () => {
+  const body = [userRow(2, "turn-a", "问"), toolRow(3, "turn-a")];
+  const interrupted = buildConversationTurnRenderUnits(body, {
+    scopeKey: "sess-collapse",
+    sessionPhase: "completedInterrupted",
+  });
+  assert.equal(interrupted[0]?.workSegments?.at(-1)?.workStatus?.state, "interrupted");
+  assert.equal(interrupted[0]?.assistantHistoryDefaultOpen, false);
+
+  const failed = buildConversationTurnRenderUnits(body, {
+    scopeKey: "sess-collapse",
+    sessionPhase: "error",
+  });
+  assert.equal(failed[0]?.assistantHistoryDefaultOpen, true);
+});
+
+test("中断轮失去末位后保持收起（增量 ≡ 全量）", () => {
+  const cache = createConversationTurnRenderUnitsCache();
+  const options = { scopeKey: "sess-collapse" };
+  const firstRows = interruptedToolsOnlyTurn(1, "turn-a");
+  const first = cache.build(firstRows, options, mutation([[1, "turn-a"]]));
+  assert.equal(first[0]?.assistantHistoryDefaultOpen, false);
+
+  const appended = [...firstRows, ...visibleTurn(4, "turn-b")];
+  const second = cache.build(
+    appended,
+    options,
+    mutation([
+      [4, "turn-b"],
+      [5, "turn-b"],
+      [6, "turn-b"],
+    ]),
+  );
+  assertIncrementalEqualsFull(second, appended, options);
+  assert.equal(second[0]?.turnId, "turn-a");
+  assert.equal(second[0]?.isLastTurn, false);
+  assert.equal(second[0]?.assistantHistoryDefaultOpen, false, "归位重算不得把中断轮重新展开");
+  assert.equal(second[0]?.workSegments?.at(-1)?.assistantHistoryDefaultOpen, false);
+});
+
+test("中断轮末尾是工具调用时，其前的半截正文也进折叠块（最后内容不是正文就整体折叠）", () => {
+  const rows = [
+    turnHeader(1, "turn-a", "completedInterrupted"),
+    userRow(2, "turn-a", "问"),
+    // 真实投影里被打断的正文行带分叉/重试动作，正是它曾把半截正文提升为「最终内容」。
+    conversationRowSchema.parse({
+      rowId: 3,
+      turnId: "turn-a",
+      createdAt: BASE_TS + 3,
+      createdAtSeq: 3,
+      kind: "assistantText",
+      text: "先睡一会儿",
+      state: "interrupted",
+      actions: { canFork: true, canRetry: true },
+    }),
+    toolRow(4, "turn-a"),
+  ];
+  const units = buildConversationTurnRenderUnits(rows, { scopeKey: "sess-collapse" });
+  const lastSegment = units[0]?.workSegments?.at(-1);
+  assert.ok(lastSegment);
+  const historyIds = lastSegment.assistantHistoryRows.map((row) => row.rowId);
+  assert.deepEqual(historyIds, [3, 4], "半截正文与其后的工具行都必须算作过程历史");
+  // 界面只在 workStatus 存在时画折叠头；历史行非空就必须有状态头，否则内容无法再展开。
+  assert.ok(lastSegment.workStatus, "历史行非空的段必须有 workStatus");
+  assert.equal(lastSegment.assistantFollowingRows.length, 0, "不得再把半截正文当成最终内容外置");
+  assert.equal(lastSegment.assistantHistoryDefaultOpen, false);
+});
+
+test("正常完成但没有最终正文的回合同样收起（末轮与非末轮一致）", () => {
+  const cache = createConversationTurnRenderUnitsCache();
+  const options = { scopeKey: "sess-collapse" };
+  const toolsOnly = [turnHeader(1, "turn-a", "completedSuccess"), userRow(2, "turn-a", "问"), toolRow(3, "turn-a")];
+
+  const asLast = cache.build(toolsOnly, options, mutation([[1, "turn-a"]]));
+  assert.equal(asLast[0]?.isLastTurn, true);
+  assert.equal(asLast[0]?.workSegments?.at(-1)?.assistantHistoryDefaultOpen, false);
+
+  const followed = [...toolsOnly, ...visibleTurn(4, "turn-b")];
+  const asHistory = cache.build(
+    followed,
+    options,
+    mutation([
+      [4, "turn-b"],
+      [5, "turn-b"],
+      [6, "turn-b"],
+    ]),
+  );
+  assert.equal(asHistory[0]?.isLastTurn, false);
+  assert.equal(asHistory[0]?.assistantHistoryDefaultOpen, false);
+  assertIncrementalEqualsFull(asHistory, followed, options);
+});
