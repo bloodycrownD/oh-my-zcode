@@ -1,6 +1,7 @@
 import type {
   AssistantTextRow,
   ConversationRow,
+  SessionPhase,
   TurnHeaderRow,
   UserInputRow,
 } from "@zcode/shared/zcode-protocol-v4";
@@ -153,6 +154,40 @@ function resolveSegmentStartedAt(options: {
   return options.triggerRow?.createdAt ?? options.header?.startedAt;
 }
 
+/** 中断终态：直接发送抢占与手动停止在此同形，UI 不区分中断原因。 */
+export function isInterruptedTurn(
+  header: TurnHeaderRow | undefined,
+  sessionPhase: SessionPhase | undefined,
+): boolean {
+  return header ? header.state === "completedInterrupted" : sessionPhase === "completedInterrupted";
+}
+
+export function shouldForceOpenFailedHistory(
+  header: TurnHeaderRow | undefined,
+  sessionPhase: SessionPhase | undefined,
+): boolean {
+  return header ? header.state === "failed" : sessionPhase === "error";
+}
+
+/**
+ * 过程历史默认展开的唯一判定来源。构建期（buildConversationTurnWorkSegments）与
+ * 末位归位（normalizeRenderUnitPosition）都必须走这里：归位的幂等短路比较的就是
+ * 这个字段，两处各写一份公式一旦不同步，缓存对象会在两帧之间来回翻转。
+ *
+ * 规则：最终正文由分段层外置展示，其余过程一律默认收起——只有 failed 终态强制展开
+ * （不隐藏失败上下文）、正在输出的末轮保持展开。中断终态（直接发送抢占、手动停止
+ * 都是 completedInterrupted）与「只有工具调用、没有正文」的回合同样收起，状态头可点开。
+ */
+export function resolveAssistantHistoryDefaultOpen(options: {
+  timelineOnly: boolean;
+  forceOpenHistory: boolean;
+  isLastTurn: boolean;
+  isRunning: boolean;
+}): boolean {
+  if (options.timelineOnly) return false;
+  return options.forceOpenHistory || (options.isLastTurn && options.isRunning);
+}
+
 export function buildConversationTurnWorkSegments(options: {
   key: string;
   header?: TurnHeaderRow;
@@ -176,8 +211,16 @@ export function buildConversationTurnWorkSegments(options: {
     const productLatestAssistantTextRow = options.latestAssistantTextRow
       ? segmentFlowRows.find((row) => row.rowId === options.latestAssistantTextRow?.rowId)
       : undefined;
+    // 中断段的末段只有「正文确实是最后一行」才算有最终内容：被打断的正文行带分叉/重试
+    // 动作，若仍按 action 锚点外置，其后的已取消工具行会把它变成半截回复留在折叠块外。
+    const lastFlowRowIsText =
+      lastSegmentFlowRow !== undefined && isAssistantTextRow(lastSegmentFlowRow);
+    const interruptedTail =
+      options.isInterrupted && segmentIndex === visualDrafts.length - 1 && !lastFlowRowIsText;
     const visibleAssistantTextRow =
-      productLatestAssistantTextRow && isAssistantTextRow(productLatestAssistantTextRow)
+      productLatestAssistantTextRow &&
+      !interruptedTail &&
+      isAssistantTextRow(productLatestAssistantTextRow)
         ? productLatestAssistantTextRow
         : segmentCompleted && lastSegmentFlowRow && isAssistantTextRow(lastSegmentFlowRow)
           ? lastSegmentFlowRow
@@ -238,13 +281,12 @@ export function buildConversationTurnWorkSegments(options: {
       assistantWorkRows: segmentAssistantRows,
       assistantHistoryRows: segmentHistoryRows,
       assistantFollowingRows: segmentFollowingRows,
-      assistantHistoryDefaultOpen:
-        !options.timelineOnly &&
-        (options.forceOpenHistory ||
-          (options.isLastTurn && segmentWorkStatus?.state === "running") ||
-          (visualDrafts.length === 1 &&
-            visibleAssistantTextRow === undefined &&
-            segmentFlowRows.length > 0)),
+      assistantHistoryDefaultOpen: resolveAssistantHistoryDefaultOpen({
+        timelineOnly: options.timelineOnly,
+        forceOpenHistory: options.forceOpenHistory,
+        isLastTurn: options.isLastTurn,
+        isRunning: segmentWorkStatus?.state === "running",
+      }),
       ...(segmentWorkStatus ? { workStatus: segmentWorkStatus } : {}),
       ...(segmentStartedAt !== undefined ? { startedAt: segmentStartedAt } : {}),
     };

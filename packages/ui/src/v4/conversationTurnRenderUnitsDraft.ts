@@ -17,14 +17,14 @@ import type {
   WorkflowLaunchMeta,
 } from "@zcode/shared/zcode-protocol-v4";
 import type { AssistantWorkRow, ConversationTurnFlowItem } from "./conversationTurnFlowItems.js";
-import {
-  isWorkflowLaunchUserInputRow,
-  resolveWorkflowLaunchMeta,
-} from "./workflowLaunchTurn.js";
+import { isWorkflowLaunchUserInputRow, resolveWorkflowLaunchMeta } from "./workflowLaunchTurn.js";
 import {
   buildConversationTurnWorkSegments,
+  resolveAssistantHistoryDefaultOpen,
+  isInterruptedTurn,
   resolveConversationTurnWorkDurationMs,
   resolveConversationTurnWorkStatus,
+  shouldForceOpenFailedHistory,
 } from "./conversationTurnWorkSegments.js";
 import type {
   ConversationTurnWorkSegment,
@@ -245,16 +245,6 @@ export function resolveTurnRunning(
   return draft.assistantWorkRows.some(isCompletionBlockingWorkRowRunning);
 }
 
-export function shouldForceOpenAbnormalHistory(
-  header: TurnHeaderRow | undefined,
-  sessionPhase: SessionPhase | undefined,
-): boolean {
-  if (header) {
-    return header.state === "completedInterrupted" || header.state === "failed";
-  }
-  return sessionPhase === "completedInterrupted" || sessionPhase === "error";
-}
-
 /**
  * 一轮 draft 的「可见性切分」：把协议行切成用户输入 / 助手工作 / 轻边界 / 轮尾等桶。
  *
@@ -380,13 +370,11 @@ export function materializeDraftUnit(
 
   const isLastTurn = index === total - 1;
   const isRunning = resolveTurnRunning(draft, options);
-  const isInterrupted = draft.header
-    ? draft.header.state === "completedInterrupted"
-    : options.sessionPhase === "completedInterrupted";
-  // 旧展开规则只看 running 和最终正文，异常终态一旦保留 partial assistant text
-  // 就会被当作正常完成而收起，隐藏中断/失败上下文。终态必须以 header 为权威；冷恢复
-  // 尾窗缺 header 时才回退 session phase，desktop continuous 与 mobile replayable 共用此边界。
-  const forceOpenHistory = shouldForceOpenAbnormalHistory(draft.header, options.sessionPhase);
+  const isInterrupted = isInterruptedTurn(draft.header, options.sessionPhase);
+  // 只有 failed 终态强制展开；中断终态按未完成收起（见 resolveAssistantHistoryDefaultOpen）。
+  // 终态以 header 为权威，冷恢复尾窗缺 header 时才回退 session phase，
+  // desktop continuous 与 mobile replayable 共用此边界。
+  const forceOpenHistory = shouldForceOpenFailedHistory(draft.header, options.sessionPhase);
 
   // product turn 的最终正文仍是唯一 action target；视觉工作段只改变折叠边界。
   const assistantTextRows = flowRows.filter(isAssistantTextRow);
@@ -468,31 +456,21 @@ export function normalizeRenderUnitPosition(
   options: BuildConversationTurnRenderUnitsOptions,
 ): ConversationTurnRenderUnit {
   const isLastTurn = index === total - 1;
-  const forceOpenHistory = shouldForceOpenAbnormalHistory(unit.header, options.sessionPhase);
+  const base = {
+    timelineOnly: unit.timelineOnly,
+    forceOpenHistory: shouldForceOpenFailedHistory(unit.header, options.sessionPhase),
+    isLastTurn,
+  };
+  const resolve = (workStatus: ConversationTurnWorkStatus | undefined): boolean =>
+    resolveAssistantHistoryDefaultOpen({ ...base, isRunning: workStatus?.state === "running" });
+  const segments = unit.workSegments;
   const assistantHistoryDefaultOpen =
-    unit.workSegments && unit.workSegments.length > 0
-      ? !unit.timelineOnly &&
-        (forceOpenHistory ||
-          (isLastTurn && unit.workSegments.at(-1)?.workStatus?.state === "running") ||
-          (unit.workSegments.length === 1 &&
-            unit.latestAssistantTextRow === undefined &&
-            unit.assistantWorkRows.length > 0))
-      : !unit.timelineOnly &&
-        (forceOpenHistory ||
-          (isLastTurn && unit.workStatus?.state === "running") ||
-          (unit.latestAssistantTextRow === undefined && unit.assistantWorkRows.length > 0));
-  const workSegments = unit.workSegments?.map((segment, segmentIndex, segments) =>
+    segments && segments.length > 0
+      ? resolve(segments.at(-1)?.workStatus)
+      : resolve(unit.workStatus);
+  const workSegments = segments?.map((segment, segmentIndex) =>
     segmentIndex === segments.length - 1
-      ? {
-          ...segment,
-          assistantHistoryDefaultOpen:
-            !unit.timelineOnly &&
-            (forceOpenHistory ||
-              (isLastTurn && segment.workStatus?.state === "running") ||
-              (segments.length === 1 &&
-                unit.latestAssistantTextRow === undefined &&
-                segment.assistantWorkRows.length > 0)),
-        }
+      ? { ...segment, assistantHistoryDefaultOpen: resolve(segment.workStatus) }
       : segment,
   );
   if (

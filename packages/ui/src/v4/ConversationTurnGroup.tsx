@@ -928,8 +928,8 @@ function ConversationBackgroundResultWork({
     fetchFileChanges: context.fetchFileChanges,
   });
 
-  // 后台结果已经由独立唤醒轮总结过；复用普通 assistant 的工时折叠
-  // 会显示不准确的分段耗时，并让一段短总结产生没有意义的收起状态。
+  // 后台结果已经由独立唤醒轮总结过；不复用普通 assistant 的「已工作 N 秒」工时头
+  // （会显示不准确的分段耗时）。过程仍默认收起，以标题行作为折叠开关，总结正文留在外面。
   //
   // workflow run 的 workflow 通知带结构化载荷时改渲染既有工具卡语法的通知行（替换裸标题行）；
   // 载荷缺席（批量轮、旧 transcript、bash/subagent）→ 原样退回标题行。
@@ -982,18 +982,68 @@ function ConversationBackgroundResultWork({
         }
       : undefined;
 
+  // 过程默认收起，标题行即折叠开关；与主路径一致，运行中的段强制展开、不可收起。
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const open = unit.isRunning ? true : historyOpen;
+  const historyBlock = hasHistory ? (
+    <div className="flex flex-col gap-2">
+      <ConversationAssistantWorkItems
+        rows={unit.assistantHistoryRows}
+        context={context}
+        assistantCodeCommentProjectionEnabled={assistantCodeCommentProjectionEnabled}
+      />
+    </div>
+  ) : null;
+
   return (
     <div className="flex flex-col gap-5">
       {workflowNotification ? (
-        <WorkflowNotificationToolRow
-          notification={workflowNotification}
-          runName={title}
-          testIdKey={unit.key}
-          theme={context.theme}
-          onOpenRun={openWorkflowRun}
-          onOpenArtifact={openWorkflowArtifact}
-          pendingQids={workflowPendingQids}
-        />
+        <>
+          <WorkflowNotificationToolRow
+            notification={workflowNotification}
+            runName={title}
+            testIdKey={unit.key}
+            theme={context.theme}
+            onOpenRun={openWorkflowRun}
+            onOpenArtifact={openWorkflowArtifact}
+            pendingQids={workflowPendingQids}
+          />
+          {historyBlock}
+        </>
+      ) : hasHistory ? (
+        <Collapsible
+          open={open}
+          onOpenChange={unit.isRunning ? undefined : setHistoryOpen}
+          className="history-message flex flex-col [&>*+*:not([data-slot='collapsible-content'])]:mt-5"
+        >
+          <div className="flex w-full border-b border-[var(--color-border)]/50 pb-2">
+            <CollapsibleTrigger asChild>
+              <button
+                type="button"
+                data-history-open={String(open)}
+                disabled={unit.isRunning}
+                className="group/history-message inline-flex min-w-0 max-w-full items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-input-border-focused)] disabled:cursor-default"
+              >
+                <span
+                  data-testid={testId(TID_CHAT_BACKGROUND_RESULT_TITLE, unit.key)}
+                  className="min-w-0 whitespace-pre-wrap break-words text-ui-base text-[var(--color-foreground-subtle)]"
+                >
+                  {title}
+                </span>
+                <ChevronRightIcon
+                  aria-hidden
+                  className={cn(
+                    "size-4 shrink-0 text-[var(--color-foreground-subtlest)] opacity-70 transition-transform",
+                    open ? "rotate-90" : "rotate-0",
+                  )}
+                />
+              </button>
+            </CollapsibleTrigger>
+          </div>
+          <CollapsibleContent>
+            <div className="pt-5">{historyBlock}</div>
+          </CollapsibleContent>
+        </Collapsible>
       ) : (
         <div className="flex w-full border-b border-[var(--color-border)]/50 pb-2">
           <div
@@ -1004,16 +1054,7 @@ function ConversationBackgroundResultWork({
           </div>
         </div>
       )}
-      {hasHistory ? (
-        <div className="flex flex-col gap-2">
-          <ConversationAssistantWorkItems
-            rows={unit.assistantHistoryRows}
-            context={context}
-            assistantCodeCommentProjectionEnabled={assistantCodeCommentProjectionEnabled}
-          />
-        </div>
-      ) : null}
-      {latestAssistantTextRow ? (
+      {latestAssistantTextRow && !unit.assistantHistoryRows.includes(latestAssistantTextRow) ? (
         <ConversationTurnRow
           key={`${latestAssistantTextRow.rowId}:${latestAssistantTextRow.entityId ?? ""}`}
           row={latestAssistantTextRow}
