@@ -30,6 +30,7 @@
     "test:ask-question-display": "tsx --test scripts/test-ask-question-display.mjs",
     "test:subagent-sync-dispatch": "tsx --test scripts/test-subagent-sync-dispatch.mjs",
     "test:subagent-notification-resume-hint": "tsx --test scripts/test-subagent-notification-resume-hint.mjs",
+    "test:read-session-context-tool": "tsx --test scripts/test-read-session-context-tool.mjs",
     "test:error-payload-agentid-projection": "tsx --test scripts/test-error-payload-agentid-projection.mjs",
     "test:send-message-terminal-resume": "tsx --test scripts/test-send-message-terminal-resume.mjs",
     "test:session-persistence-dedupe": "tsx --test scripts/test-session-persistence-dedupe.mjs",

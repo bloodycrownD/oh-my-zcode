@@ -15,17 +15,70 @@ export const ReadSessionContextInputSchema = z
       .string()
       .regex(SESSION_ID_PATTERN, "Session id must use the sess_* format.")
       .describe("Target ZCode session id to read from persisted session history."),
+    strategy: ReadSessionContextStrategySchema.optional()
+      .default("relevant")
+      .describe(
+        "Use relevant (default) to search the target session's messages, or handoff to read raw messages from the tail (or before/after an anchor).",
+      ),
     query: z
       .string()
       .min(1)
       .max(4000)
+      .optional()
       .describe(
-        "Focused natural-language description of the context needed from the target session.",
+        "Search keywords for strategy=relevant. Space-separated keywords; a message matches only when every keyword appears in its text (case-insensitive by default). Required for relevant; ignored for handoff.",
       ),
-    strategy: ReadSessionContextStrategySchema.optional()
-      .default("relevant")
+    regex: z
+      .boolean()
+      .optional()
       .describe(
-        "Use relevant for focused retrieval, or handoff for a bounded continuation summary.",
+        "For strategy=relevant: treat query as a JavaScript regular expression instead of keywords.",
+      ),
+    caseSensitive: z
+      .boolean()
+      .optional()
+      .describe("For strategy=relevant: match query keywords or regex case-sensitively."),
+    context: z
+      .number()
+      .int()
+      .min(0)
+      .max(10)
+      .optional()
+      .describe(
+        "For strategy=relevant: include up to this many neighboring messages before and after each match (like grep -C). Default 0.",
+      ),
+    limit: z
+      .number()
+      .int()
+      .min(1)
+      .max(100)
+      .optional()
+      .describe(
+        "Maximum matched messages to return for relevant (default 10), or maximum messages to return for handoff (default 20).",
+      ),
+    beforeMessageId: z
+      .string()
+      .min(1)
+      .max(256)
+      .optional()
+      .describe(
+        "Only consider messages before this message id. For handoff, return the messages immediately before it.",
+      ),
+    afterMessageId: z
+      .string()
+      .min(1)
+      .max(256)
+      .optional()
+      .describe(
+        "Only consider messages after this message id. For handoff, return the messages immediately after it.",
+      ),
+    cursor: z
+      .string()
+      .min(1)
+      .max(512)
+      .optional()
+      .describe(
+        "Opaque continuation token from a previous nextCursor result; pass it back to continue reading matches.",
       ),
     maxTokens: z
       .number()
@@ -33,7 +86,9 @@ export const ReadSessionContextInputSchema = z
       .positive()
       .max(READ_SESSION_CONTEXT_MAX_TOKENS)
       .optional()
-      .describe("Approximate maximum tokens to return to the model."),
+      .describe(
+        "Approximate maximum tokens to return to the model; maps to a character budget clamped to 4000-48000 (default 24000).",
+      ),
   })
   .strict();
 
@@ -61,14 +116,16 @@ export const ReadSessionContextOutputSchema = z
     directory: z.string().optional(),
     path: z.string().optional(),
     strategy: ReadSessionContextStrategySchema,
-    query: z.string(),
-    source: z.enum(["lite", "local", "fallback", "none"]),
+    query: z.string().optional(),
+    source: z.enum(["local", "none"]),
     content: z.string(),
     messageCount: z.number().int().nonnegative(),
     selectedMessageCount: z.number().int().nonnegative().optional(),
+    matchCount: z.number().int().nonnegative().optional(),
     truncated: z.boolean(),
     error: z.string().optional(),
     references: z.array(ReadSessionContextReferenceSchema).optional(),
+    nextCursor: z.string().optional(),
   })
   .strict();
 

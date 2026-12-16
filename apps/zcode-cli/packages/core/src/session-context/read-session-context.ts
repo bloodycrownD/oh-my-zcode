@@ -7,95 +7,94 @@ import {
 } from "@zcode/contracts";
 import { activeSessionMessages } from "../agent/session-history-hydrator.js";
 import { dedupeParts, formatPartForContext } from "./parts.js";
-import { truncateText } from "./utils.js";
+import {
+  assembleBlocksAscending,
+  assembleBlocksNewestFirst,
+  buildQueryMatcher,
+  clampNumber,
+  decodeCursor,
+  encodeCursor,
+  MIN_TRUNCATE_REMAINING,
+  type MessageBlock,
+  type MessageEntry,
+} from "./transcript-assembly.js";
 export {
   buildReferencedSessionContextReminderBody,
   extractSessionReferences,
 } from "./references.js";
 
 const DEFAULT_OUTPUT_CHAR_BUDGET = 24_000;
+const MIN_OUTPUT_CHAR_BUDGET = 4_000;
 const MAX_OUTPUT_CHAR_BUDGET = 48_000;
-const MAX_LITE_INPUT_CHARS = 80_000;
-const MAX_LITE_CHUNKS = 5;
-const MAX_CHUNK_CHARS = 28_000;
+const DEFAULT_SEARCH_LIMIT = 10;
+const DEFAULT_HANDOFF_LIMIT = 20;
+const MAX_LIMIT = 100;
+const MAX_CONTEXT_MESSAGES = 10;
+// 为末尾的续读提示（cursor / beforeMessageId / afterMessageId）预留，保证总量不超预算。
+const TRAILER_RESERVE_CHARS = 200;
 
-export interface SessionContextMaterial {
-  allContent: string;
-  allContentChars: number;
-  chunks: TranscriptChunk[];
-  localContent: string;
-  messageCount: number;
-  readableMessageCount: number;
-  references: ReadSessionContextReference[];
-  selectedChunks: TranscriptChunk[];
-  selectedMessageCount: number;
-  truncated: boolean;
-}
-
-export interface TranscriptChunk {
-  index: number;
-  startMessageIndex: number;
-  endMessageIndex: number;
-  messageCount: number;
-  content: string;
-  searchText: string;
-  score: number;
-  references: ReadSessionContextReference[];
-}
-
-interface MessageSnippet {
-  index: number;
-  role: "user" | "assistant";
-  content: string;
-  searchText: string;
-  score: number;
-  references: ReadSessionContextReference[];
-}
-
-export function buildSessionContextMaterial(input: {
+export interface SessionContextBuildInput {
   messages: MessageWithParts[];
-  query: string;
   session: SessionInfo;
   strategy: ReadSessionContextInput["strategy"];
+  query?: string;
+  regex?: boolean;
+  caseSensitive?: boolean;
+  context?: number;
+  limit?: number;
+  beforeMessageId?: string;
+  afterMessageId?: string;
+  cursor?: string;
   outputCharBudget?: number;
-}): SessionContextMaterial {
-  const outputCharBudget = clampOutputCharBudget(input.outputCharBudget);
-  const activeMessages = activeSessionMessages(input.messages);
-  const snippets = activeMessages
-    .map((message, index) => formatMessageSnippet(message, index))
-    .filter((snippet): snippet is MessageSnippet => snippet !== null);
-  const scoredSnippets = scoreSnippets(snippets, input.query);
-  const allContent = formatSessionTranscript(input.session, scoredSnippets, {
-    budgetChars: Number.POSITIVE_INFINITY,
-    heading: "Cleaned transcript",
-    query: input.query,
-    strategy: input.strategy,
-  });
-  const chunks = buildTranscriptChunks(scoredSnippets);
-  const selectedChunks = selectChunks(chunks, input.strategy);
-  const selectedSnippets = selectSnippets(scoredSnippets, input.strategy, outputCharBudget);
-  const localContent = formatSessionTranscript(input.session, selectedSnippets, {
-    budgetChars: outputCharBudget,
-    heading: localHeading(input.strategy),
-    query: input.query,
-    strategy: input.strategy,
-  });
+}
 
-  return {
-    allContent,
-    allContentChars: allContent.length,
-    chunks,
-    localContent,
-    messageCount: activeMessages.length,
-    readableMessageCount: scoredSnippets.length,
-    references: selectedSnippets.flatMap((snippet) => snippet.references),
-    selectedChunks,
-    selectedMessageCount: selectedSnippets.length,
-    truncated:
-      selectedSnippets.length < scoredSnippets.length ||
-      allContent.length > localContent.length ||
-      allContent.length > outputCharBudget,
-  };
+export interface SessionContextMaterial {
+  content: string;
+  messageCount: number;
+  readableMessageCount: number;
+  selectedMessageCount: number;
+  matchCount?: number;
+  truncated: boolean;
+  references: ReadSessionContextReference[];
+  nextCursor?: string;
+}
+
+export type SessionContextBuildResult =
+  | ({ ok: true } & SessionContextMaterial)
+  | { ok: false; error: string; messageCount: number };
+
+interface AnchorRange {
+  hasAfter: boolean;
+  start: number;
+  end: number;
+}
+
+export function buildSessionContextMaterial(
+  input: SessionContextBuildInput,
+): SessionContextBuildResult {
+  const budget = clampOutputCharBudget(input.outputCharBudget);
+  const entries = buildEntries(activeSessionMessages(input.messages));
+  const readableCount = entries.filter((entry) => entry.body.length > 0).length;
+  const header = buildHeader(input);
+  if (readableCount === 0) {
+    return {
+      ok: true,
+      content: `${header}No readable transcript content was found in the target session.`,
+      messageCount: entries.length,
+      readableMessageCount: 0,
+      selectedMessageCount: 0,
+      matchCount: input.strategy === "relevant" ? 0 : undefined,
+      truncated: false,
+      references: [],
+    };
+  }
+  const anchors = resolveAnchors(entries, input);
+  if (!anchors.ok) {
+    return { ok: false, error: anchors.error, messageCount: entries.length };
+  }
+  return input.strategy === "handoff"
+    ? buildHandoffResult(input, entries, anchors.range, header, budget, readableCount)
+    : buildSearchResult(input, entries, anchors.range, header, budget, readableCount);
 }
 
 export function formatReadSessionContextModelContent(output: ReadSessionContextOutput): string {
@@ -115,8 +114,9 @@ export function formatReadSessionContextModelContent(output: ReadSessionContextO
   return [
     `ReadSessionContext returned ${output.source} context for ${output.sessionId}.`,
     output.title ? `Title: ${output.title}` : undefined,
+    output.matchCount !== undefined ? `Matched messages: ${output.matchCount}.` : undefined,
     output.truncated ? "The returned context is truncated." : undefined,
-    "",
+    output.nextCursor ? `Next cursor: ${output.nextCursor}` : undefined,
     output.content,
   ]
     .filter(Boolean)
@@ -124,7 +124,7 @@ export function formatReadSessionContextModelContent(output: ReadSessionContextO
 }
 
 export function formatLocalSessionNotFound(input: {
-  query: string;
+  query?: string;
   sessionId: string;
   strategy: ReadSessionContextInput["strategy"];
 }): ReadSessionContextOutput {
@@ -146,234 +146,283 @@ export function outputCharBudgetFromMaxTokens(maxTokens: number | undefined): nu
   return clampOutputCharBudget(maxTokens * 4);
 }
 
-export function liteInputCharBudget(): number {
-  return MAX_LITE_INPUT_CHARS;
+function buildEntries(messages: MessageWithParts[]): MessageEntry[] {
+  return messages.map((message, index) => {
+    const info = message.info;
+    const readable = !(info.role === "user" && info.visibility === "model-only");
+    return {
+      index,
+      id: info.id,
+      role: info.role,
+      created: formatCreatedAt(info.time.created),
+      body: readable ? formatMessageBody(message, false) : "",
+      message,
+    };
+  });
 }
 
-export function maxLiteChunks(): number {
-  return MAX_LITE_CHUNKS;
+function formatMessageBody(message: MessageWithParts, full: boolean): string {
+  return dedupeParts(message.parts)
+    .map((part) => formatPartForContext(part, { full }))
+    .filter((text): text is string => Boolean(text?.trim()))
+    .join("\n\n");
 }
 
-function formatMessageSnippet(message: MessageWithParts, index: number): MessageSnippet | null {
-  if (message.info.role === "user" && message.info.visibility === "model-only") {
-    return null;
-  }
-
-  const partTexts = dedupeParts(message.parts)
-    .map((part) => formatPartForContext(part))
-    .filter((text): text is string => Boolean(text?.trim()));
-  if (partTexts.length === 0) return null;
-
-  const role = message.info.role;
-  const body = partTexts.join("\n\n");
-  const content = [
-    `[${index + 1}] ${role} ${message.info.id}`,
-    `created: ${new Date(message.info.time.created).toISOString()}`,
-    body,
+function formatMessageBlock(entry: MessageEntry): string {
+  return [
+    `[${entry.index + 1}] ${entry.role} ${entry.id}`,
+    `created: ${entry.created}`,
+    entry.body,
   ].join("\n");
-
-  return {
-    index,
-    role,
-    content,
-    searchText: `${role}\n${body}`.toLowerCase(),
-    score: 0,
-    references: [
-      {
-        messageId: message.info.id,
-        index,
-        role,
-      },
-    ],
-  };
 }
 
-function scoreSnippets(snippets: MessageSnippet[], query: string): MessageSnippet[] {
-  const terms = tokenizeQuery(query);
-  const normalizedQuery = query.trim().toLowerCase();
-  return snippets.map((snippet) => ({
-    ...snippet,
-    score: scoreSearchText(snippet.searchText, normalizedQuery, terms) + snippet.index / 10000,
-  }));
-}
-
-function tokenizeQuery(query: string): string[] {
-  const normalized = query.toLowerCase();
-  const matches = normalized.match(/[a-z0-9_./-]+|[\p{Script=Han}]+/gu) ?? [];
-  const terms = new Set<string>();
-  for (const match of matches) {
-    if (match.length < 2) continue;
-    terms.add(match);
-    if (/^[\p{Script=Han}]+$/u.test(match) && match.length > 2) {
-      for (let index = 0; index < match.length - 1; index++) {
-        terms.add(match.slice(index, index + 2));
-      }
-    }
-  }
-  return [...terms];
-}
-
-function scoreSearchText(searchText: string, normalizedQuery: string, terms: string[]): number {
-  let score = 0;
-  if (normalizedQuery.length > 0 && searchText.includes(normalizedQuery)) {
-    score += 20;
-  }
-  for (const term of terms) {
-    if (!searchText.includes(term)) continue;
-    score += 3 + Math.min(countOccurrences(searchText, term), 5);
-  }
-  return score;
-}
-
-function countOccurrences(text: string, term: string): number {
-  let count = 0;
-  let offset = 0;
-  while (true) {
-    const found = text.indexOf(term, offset);
-    if (found < 0) return count;
-    count++;
-    offset = found + term.length;
-  }
-}
-
-function selectSnippets(
-  snippets: MessageSnippet[],
-  strategy: ReadSessionContextInput["strategy"],
-  budgetChars: number,
-): MessageSnippet[] {
-  if (snippets.length === 0) return [];
-  if (strategy === "handoff") {
-    return selectTailWithinBudget(snippets, budgetChars);
-  }
-
-  const positives = snippets.filter((snippet) => snippet.score >= 3);
-  const ranked = positives.length > 0 ? positives : snippets.slice(-12);
-  const selected: MessageSnippet[] = [];
-  let usedChars = 0;
-  for (const snippet of [...ranked].sort((a, b) => b.score - a.score || b.index - a.index)) {
-    if (usedChars > budgetChars) break;
-    selected.push(snippet);
-    usedChars += snippet.content.length;
-  }
-
-  return selected.sort((a, b) => a.index - b.index);
-}
-
-function selectTailWithinBudget(snippets: MessageSnippet[], budgetChars: number): MessageSnippet[] {
-  const selected: MessageSnippet[] = [];
-  let usedChars = 0;
-  for (let index = snippets.length - 1; index >= 0; index--) {
-    const snippet = snippets[index]!;
-    if (selected.length > 0 && usedChars + snippet.content.length > budgetChars) break;
-    selected.push(snippet);
-    usedChars += snippet.content.length;
-  }
-  return selected.reverse();
-}
-
-function buildTranscriptChunks(snippets: MessageSnippet[]): TranscriptChunk[] {
-  const chunks: TranscriptChunk[] = [];
-  let current: MessageSnippet[] = [];
-  let currentChars = 0;
-
-  for (const snippet of snippets) {
-    if (current.length > 0 && currentChars + snippet.content.length > MAX_CHUNK_CHARS) {
-      chunks.push(createChunk(chunks.length, current));
-      current = [];
-      currentChars = 0;
-    }
-    current.push(snippet);
-    currentChars += snippet.content.length;
-  }
-
-  if (current.length > 0) {
-    chunks.push(createChunk(chunks.length, current));
-  }
-
-  return chunks;
-}
-
-function createChunk(index: number, snippets: MessageSnippet[]): TranscriptChunk {
-  const content = snippets.map((snippet) => snippet.content).join("\n\n---\n\n");
-  return {
-    index,
-    startMessageIndex: snippets[0]!.index,
-    endMessageIndex: snippets[snippets.length - 1]!.index,
-    messageCount: snippets.length,
-    content,
-    searchText: snippets.map((snippet) => snippet.searchText).join("\n"),
-    score: snippets.reduce((sum, snippet) => sum + snippet.score, 0),
-    references: snippets.flatMap((snippet) => snippet.references),
-  };
-}
-
-function selectChunks(
-  chunks: TranscriptChunk[],
-  strategy: ReadSessionContextInput["strategy"],
-): TranscriptChunk[] {
-  if (chunks.length <= MAX_LITE_CHUNKS) return chunks;
-  if (strategy === "handoff") return chunks.slice(-MAX_LITE_CHUNKS);
-
-  const byScore = [...chunks].sort((a, b) => b.score - a.score || b.index - a.index);
-  const selected = new Map<number, TranscriptChunk>();
-  for (const chunk of byScore.slice(0, MAX_LITE_CHUNKS - 1)) {
-    selected.set(chunk.index, chunk);
-  }
-  selected.set(chunks[chunks.length - 1]!.index, chunks[chunks.length - 1]!);
-  return [...selected.values()].sort((a, b) => a.index - b.index);
-}
-
-function formatSessionTranscript(
-  session: SessionInfo,
-  snippets: MessageSnippet[],
-  options: {
-    budgetChars: number;
-    heading: string;
-    query: string;
-    strategy: ReadSessionContextInput["strategy"];
-  },
-): string {
-  const header = [
-    `# ${options.heading}`,
-    `Session: ${session.title} (${session.id})`,
-    `Directory: ${session.directory}`,
-    session.path ? `Path: ${session.path}` : undefined,
-    `Strategy: ${options.strategy}`,
-    `Query: ${options.query}`,
+function buildHeader(input: SessionContextBuildInput): string {
+  const heading =
+    input.strategy === "handoff" ? "Recent session handoff context" : "Relevant session context";
+  return [
+    `# ${heading}`,
+    `Session: ${input.session.title} (${input.session.id})`,
+    `Directory: ${input.session.directory}`,
+    input.session.path ? `Path: ${input.session.path}` : undefined,
+    `Strategy: ${input.strategy}`,
+    input.strategy === "relevant" && input.query ? `Query: ${input.query}` : undefined,
     "",
   ]
     .filter((line): line is string => line !== undefined)
     .join("\n");
-
-  if (snippets.length === 0) {
-    return `${header}No readable transcript content was found in the target session.`;
-  }
-
-  let remaining = Number.isFinite(options.budgetChars)
-    ? Math.max(0, options.budgetChars - header.length)
-    : Number.POSITIVE_INFINITY;
-  const body: string[] = [];
-  for (const snippet of snippets) {
-    const separator = body.length > 0 ? "\n\n---\n\n" : "";
-    const next = separator + snippet.content;
-    if (Number.isFinite(remaining) && next.length > remaining) {
-      if (remaining > 200) {
-        body.push(truncateText(next, remaining));
-      }
-      break;
-    }
-    body.push(next);
-    remaining -= next.length;
-  }
-
-  return `${header}${body.join("")}`;
 }
 
-function localHeading(strategy: ReadSessionContextInput["strategy"]): string {
-  return strategy === "handoff" ? "Recent session handoff context" : "Relevant session context";
+function resolveAnchors(
+  entries: MessageEntry[],
+  input: { beforeMessageId?: string; afterMessageId?: string; session: SessionInfo },
+): { ok: true; range: AnchorRange } | { ok: false; error: string } {
+  let beforeIndex: number | undefined;
+  let afterIndex: number | undefined;
+  if (input.beforeMessageId !== undefined) {
+    beforeIndex = entries.find((entry) => entry.id === input.beforeMessageId)?.index;
+    if (beforeIndex === undefined) {
+      return {
+        ok: false,
+        error: `Message ${input.beforeMessageId} was not found in the active conversation of session ${input.session.id}.`,
+      };
+    }
+  }
+  if (input.afterMessageId !== undefined) {
+    afterIndex = entries.find((entry) => entry.id === input.afterMessageId)?.index;
+    if (afterIndex === undefined) {
+      return {
+        ok: false,
+        error: `Message ${input.afterMessageId} was not found in the active conversation of session ${input.session.id}.`,
+      };
+    }
+  }
+  return {
+    ok: true,
+    range: {
+      hasAfter: afterIndex !== undefined,
+      start: afterIndex === undefined ? 0 : afterIndex + 1,
+      end: beforeIndex ?? entries.length,
+    },
+  };
+}
+
+function buildSearchResult(
+  input: SessionContextBuildInput,
+  entries: MessageEntry[],
+  range: AnchorRange,
+  header: string,
+  budget: number,
+  readableCount: number,
+): SessionContextBuildResult {
+  const query = input.query?.trim() ?? "";
+  if (query.length === 0) {
+    return {
+      ok: false,
+      error: "query is required when strategy is relevant.",
+      messageCount: entries.length,
+    };
+  }
+  const matcher = buildQueryMatcher(query, input);
+  if (!matcher.ok) {
+    return { ok: false, error: matcher.error, messageCount: entries.length };
+  }
+
+  const hits: MessageEntry[] = [];
+  for (let index = range.start; index < range.end; index++) {
+    const entry = entries[index];
+    if (!entry || entry.body.length === 0) continue;
+    if (matcher.matches(formatMessageBody(entry.message, true))) hits.push(entry);
+  }
+  const totalMatches = hits.length;
+
+  const cursorOffset = input.cursor === undefined ? 0 : decodeCursor(input.cursor);
+  if (cursorOffset === undefined) {
+    return { ok: false, error: `Invalid cursor: ${input.cursor}`, messageCount: entries.length };
+  }
+  const limit = clampNumber(input.limit ?? DEFAULT_SEARCH_LIMIT, 1, MAX_LIMIT);
+  if (totalMatches === 0 || cursorOffset >= totalMatches) {
+    const note =
+      totalMatches === 0
+        ? `No messages matched query "${query}" in this session. Try shorter or different keywords, regex=true, or strategy="handoff" to read the session tail.`
+        : `No more matches (total matches: ${totalMatches}).`;
+    return {
+      ok: true,
+      content: `${header}${note}`,
+      messageCount: entries.length,
+      readableMessageCount: readableCount,
+      selectedMessageCount: 0,
+      matchCount: totalMatches,
+      truncated: false,
+      references: [],
+    };
+  }
+
+  const context = clampNumber(input.context ?? 0, 0, MAX_CONTEXT_MESSAGES);
+  const hitsPage = hits.slice(cursorOffset, cursorOffset + limit);
+  const allHitIndexes = new Set(hits.map((hit) => hit.index));
+  const hitIndexes = new Set(hitsPage.map((hit) => hit.index));
+  const selectedIndexes = new Set<number>();
+  for (const hit of hitsPage) {
+    const from = Math.max(range.start, hit.index - context);
+    const to = Math.min(range.end - 1, hit.index + context);
+    for (let index = from; index <= to; index++) {
+      // 未在本页的命中留给后续 cursor 页返回，避免作为上下文重复出现。
+      if (allHitIndexes.has(index) && !hitIndexes.has(index)) continue;
+      selectedIndexes.add(index);
+    }
+  }
+  const blocks: MessageBlock[] = [...selectedIndexes]
+    .sort((left, right) => left - right)
+    .map((index) => entries[index]!)
+    .filter((entry) => entry.body.length > 0)
+    .map((entry) => ({ entry, text: formatMessageBlock(entry) }));
+  const bodyBudget = Math.max(MIN_TRUNCATE_REMAINING, budget - TRAILER_RESERVE_CHARS);
+  const assembled = assembleBlocksAscending(header, blocks, bodyBudget);
+
+  let nextOffset: number | undefined;
+  for (let position = 0; position < hitsPage.length; position++) {
+    if (!assembled.fullIndexes.has(hitsPage[position]!.index)) {
+      nextOffset = cursorOffset + position;
+      break;
+    }
+  }
+  if (nextOffset === undefined && cursorOffset + hitsPage.length < totalMatches) {
+    nextOffset = cursorOffset + hitsPage.length;
+  }
+  if (nextOffset !== undefined && nextOffset >= totalMatches) nextOffset = undefined;
+  // 单条命中超出预算时从下一条命中续读，避免游标原地打转。
+  if (nextOffset !== undefined && nextOffset <= cursorOffset) {
+    nextOffset = cursorOffset + 1 < totalMatches ? cursorOffset + 1 : undefined;
+  }
+  const nextCursor = nextOffset === undefined ? undefined : encodeCursor(nextOffset);
+  const trailer = nextCursor
+    ? `\n\nMore matches are available. Continue with cursor="${nextCursor}".`
+    : "";
+
+  return {
+    ok: true,
+    content: `${assembled.content}${trailer}`,
+    messageCount: entries.length,
+    readableMessageCount: readableCount,
+    selectedMessageCount: assembled.includedEntries.length,
+    matchCount: totalMatches,
+    truncated: assembled.truncated || nextOffset !== undefined,
+    references: buildReferences(assembled.includedEntries, (entry) =>
+      hitIndexes.has(entry.index) ? "match" : "context",
+    ),
+    nextCursor,
+  };
+}
+
+function buildHandoffResult(
+  input: SessionContextBuildInput,
+  entries: MessageEntry[],
+  range: AnchorRange,
+  header: string,
+  budget: number,
+  readableCount: number,
+): SessionContextBuildResult {
+  const readableInRange = entries
+    .slice(range.start, range.end)
+    .filter((entry) => entry.body.length > 0);
+  const limit = clampNumber(input.limit ?? DEFAULT_HANDOFF_LIMIT, 1, MAX_LIMIT);
+  if (readableInRange.length === 0) {
+    return {
+      ok: true,
+      content: `${header}No readable messages were found in the selected range.`,
+      messageCount: entries.length,
+      readableMessageCount: readableCount,
+      selectedMessageCount: 0,
+      truncated: false,
+      references: [],
+    };
+  }
+  const bodyBudget = Math.max(MIN_TRUNCATE_REMAINING, budget - TRAILER_RESERVE_CHARS);
+
+  if (range.hasAfter) {
+    const limited = readableInRange.slice(0, limit);
+    const blocks = limited.map((entry) => ({ entry, text: formatMessageBlock(entry) }));
+    const assembled = assembleBlocksAscending(header, blocks, bodyBudget);
+    const included = assembled.includedEntries;
+    const moreAfter = included.length < readableInRange.length;
+    const lastIncluded = included[included.length - 1];
+    const trailer =
+      moreAfter && lastIncluded
+        ? `\n\nLater messages were omitted. Continue with strategy="handoff" and afterMessageId="${lastIncluded.id}".`
+        : "";
+    return {
+      ok: true,
+      content: `${assembled.content}${trailer}`,
+      messageCount: entries.length,
+      readableMessageCount: readableCount,
+      selectedMessageCount: included.length,
+      truncated: assembled.truncated || moreAfter,
+      references: buildReferences(included, () => "handoff"),
+    };
+  }
+
+  const limited = readableInRange.slice(-limit);
+  const blocks = limited.map((entry) => ({ entry, text: formatMessageBlock(entry) }));
+  const assembled = assembleBlocksNewestFirst(header, blocks, bodyBudget);
+  const included = assembled.includedEntries;
+  const moreBefore = included.length < readableInRange.length;
+  const firstIncluded = included[0];
+  const trailer =
+    moreBefore && firstIncluded
+      ? `\n\nEarlier messages were omitted. Continue with strategy="handoff" and beforeMessageId="${firstIncluded.id}".`
+      : "";
+  return {
+    ok: true,
+    content: `${assembled.content}${trailer}`,
+    messageCount: entries.length,
+    readableMessageCount: readableCount,
+    selectedMessageCount: included.length,
+    truncated: assembled.truncated || moreBefore,
+    references: buildReferences(included, () => "handoff"),
+  };
+}
+
+function buildReferences(
+  entries: MessageEntry[],
+  reasonFor: (entry: MessageEntry) => string,
+): ReadSessionContextReference[] {
+  return entries.map((entry) => ({
+    messageId: entry.id,
+    index: entry.index,
+    role: entry.role,
+    reason: reasonFor(entry),
+  }));
+}
+
+function formatCreatedAt(value: number): string {
+  try {
+    return new Date(value).toISOString();
+  } catch {
+    return "unknown";
+  }
 }
 
 function clampOutputCharBudget(value: number | undefined): number {
   if (value === undefined || !Number.isFinite(value)) return DEFAULT_OUTPUT_CHAR_BUDGET;
-  return Math.max(4000, Math.min(MAX_OUTPUT_CHAR_BUDGET, Math.floor(value)));
+  return Math.max(MIN_OUTPUT_CHAR_BUDGET, Math.min(MAX_OUTPUT_CHAR_BUDGET, Math.floor(value)));
 }
