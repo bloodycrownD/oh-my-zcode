@@ -420,18 +420,25 @@ export interface MagicContextUsageMapEntry {
 export interface MagicContextUsageRecorder {
   /** 直接交给 `TransformDeps.contextUsageMap`。 */
   readonly contextUsageMap: Map<string, MagicContextUsageMapEntry>;
-  /** 装配期：把上一次落库的读数读回内存，让本进程的第一 pass 就带着它。 */
+  /**
+   * 装配期：把主会话上一次落库的读数读回内存，让本进程的第一 pass 就带着它。
+   * 子代理会话没有自己的宿主 recorder，第一条 turn 的 `noteLiveModel` 会按需
+   * 补读该 sessionId 的落库读数（同一个 db handle）。
+   */
   prime: (db: ContextDatabase) => void;
-  /** 记住本轮真实模型的窗口与身份，作为百分比分母 + `last_observed_model_key`。 */
-  noteLiveModel: (model: MagicContextRecorderModel) => void;
-  /** 记一次 provider usage。`contextUsed` 缺席（provider 未报）时**不写**。 */
-  record: (input: { at?: number; usage: ModelUsage }) => void;
+  /**
+   * 记住指定会话本轮真实模型的窗口与身份，作为百分比分母 +
+   * `last_observed_model_key`。`sessionId` 缺省为主会话（保留旧调用面）。
+   */
+  noteLiveModel: (model: MagicContextRecorderModel, sessionId?: string) => void;
+  /** 记一次指定会话的 provider usage。`contextUsed` 缺席（provider 未报）时**不写**。 */
+  record: (input: { at?: number; usage: ModelUsage; sessionId?: string }) => void;
   /**
    * S24-fix：本进程当前已知的真实占用读数（内存优先，落库兜底），供后台 historian
    * pass 解 protected-tail 边界。**没有任何读数时返回 `null`**——「不知道」与「0」
    * 不是一回事，边界解算对两者的偏袒方向相反。
    */
-  readUsage: () => MagicContextUsageMapEntry["usage"] | null;
+  readUsage: (sessionId?: string) => MagicContextUsageMapEntry["usage"] | null;
   /**
    * FORK（D-13）：登记「本进程刚记下一次 provider usage」的观察者。
    *
@@ -439,8 +446,11 @@ export interface MagicContextUsageRecorder {
    * `last_context_percentage` 是在 `record()` 里落库的，transform pass 结束那一刻它们
    * 还是上一轮的值。于是装配层在这里挂一个「读完就推」的回调，UI 才能在同一轮里看到
    * 新水位——挂成硬依赖反而会让 S19b 的单测（没有投影层）多出一条路径。
+   *
+   * 回调收到被记录的 sessionId：投影层只认主会话，子会话的读数不应覆盖主会话的
+   * 用量面板。
    */
-  onUsageRecorded: (listener: () => void) => void;
+  onUsageRecorded: (listener: (sessionId: string) => void) => void;
 }
 
 /** `noteLiveModel` 只需要模型的这两处；用 Pick 免得装配层为了传值造一个 Model。 */
@@ -464,26 +474,61 @@ export function createMagicContextUsageRecorder(
   },
 ): MagicContextUsageRecorder {
   const contextUsageMap = new Map<string, MagicContextUsageMapEntry>();
-  const recordedListeners: Array<() => void> = [];
-  let contextWindow: number | undefined;
-  let modelKey: string | null = null;
+  const recordedListeners: Array<(sessionId: string) => void> = [];
+  // 一个 AgentRuntime 进程服务父会话与它派生的子代理 / workflow actor；每条会话
+  // 有自己的模型窗口与 modelKey，不能共用一份标量状态（否则子代理换模型会改写父
+  // 会话的分母，父会话的读数也会被当成子代理的读数）。
+  const sessionModel = new Map<string, { contextWindow: number; modelKey: string | null }>();
+  const knownSessions = new Set<string>([sessionId]);
+  const primedSessions = new Set<string>();
   let db: ContextDatabase | undefined;
-  const note = (level: "debug" | "info", event: string, detail: Record<string, unknown>): void =>
+  const note = (
+    level: "debug" | "info",
+    event: string,
+    detail: Record<string, unknown>,
+    targetSessionId = sessionId,
+  ): void =>
     logger?.[level]("Magic context usage recorder", {
       module: "bootstrap",
       event,
-      sessionId,
+      sessionId: targetSessionId,
       ...detail,
     });
   // 观察者异常不许打断记录：`record` 在事件扇出里被调用，一次读数失败已经不该
   // 让事件投递失败，监听者的失败更不该。
-  const notifyRecorded = (): void => {
+  const notifyRecorded = (targetSessionId: string): void => {
     for (const listener of recordedListeners) {
       try {
-        listener();
+        listener(targetSessionId);
       } catch {
         // 纯展示面，吞掉。
       }
+    }
+  };
+  const primeSession = (targetSessionId: string): void => {
+    if (!db || primedSessions.has(targetSessionId)) return;
+    primedSessions.add(targetSessionId);
+    try {
+      const persisted = loadPersistedUsage(db, targetSessionId);
+      if (!persisted) return;
+      contextUsageMap.set(targetSessionId, {
+        usage: persisted.usage,
+        updatedAt: persisted.updatedAt,
+        lastResponseTime: persisted.updatedAt,
+        // true = 这条读数带真 token（上一轮 provider 真的报过），transform 直接
+        // 采信而不回表重算。见 `loadContextUsage` 的快路径。
+        hasUsageTokens: true,
+      });
+      note("debug", "magic_context.usage_primed", { ...persisted.usage }, targetSessionId);
+    } catch (error) {
+      note(
+        "info",
+        "magic_context.usage_prime_failed",
+        {
+          detail: error instanceof Error ? error.message : String(error),
+        },
+        targetSessionId,
+      );
     }
   };
   return {
@@ -493,25 +538,10 @@ export function createMagicContextUsageRecorder(
     },
     prime: (handle) => {
       db = handle;
-      try {
-        const persisted = loadPersistedUsage(handle, sessionId);
-        if (!persisted) return;
-        contextUsageMap.set(sessionId, {
-          usage: persisted.usage,
-          updatedAt: persisted.updatedAt,
-          lastResponseTime: persisted.updatedAt,
-          // true = 这条读数带真 token（上一轮 provider 真的报过），transform 直接
-          // 采信而不回表重算。见 `loadContextUsage` 的快路径。
-          hasUsageTokens: true,
-        });
-        note("debug", "magic_context.usage_primed", { ...persisted.usage });
-      } catch (error) {
-        note("info", "magic_context.usage_prime_failed", {
-          detail: error instanceof Error ? error.message : String(error),
-        });
-      }
+      primedSessions.clear();
+      for (const targetSessionId of knownSessions) primeSession(targetSessionId);
     },
-    noteLiveModel: (model) => {
+    noteLiveModel: (model, targetSessionId = sessionId) => {
       // e2e/R-2：窗口三源——模型自带（catalog）→ 装配层兜底（会话生效模型的
       // registry 查询）→ 保守默认/env。原实现只认第一源，缺席时
       // `contextWindow` 保持 undefined，`record()` 于是恒 skip、percentage 恒 0
@@ -521,15 +551,22 @@ export function createMagicContextUsageRecorder(
         positiveWindow(model.properties?.contextWindow) ??
         positiveWindow(options?.resolveFallbackContextWindow?.()) ??
         resolveConservativeContextWindow();
-      contextWindow = window;
       // S24-fix：`last_observed_model_key` 是 transform 换模型失效判据的**唯一**输入
       // （`persistedUsageBeforeResets.lastObservedModelKey`）。不写它，「换模型后用旧
       // 模型的占用去算新模型的阈值」这条路径就永远不触发。这里用包内 `resolveModelKey`
       // 而不是自己拼字符串——宿主另写一份 key 规范化迟早与包内漂移。
-      modelKey = resolveModelKey(model.providerId, model.modelId) ?? null;
+      const modelKey = resolveModelKey(model.providerId, model.modelId) ?? null;
+      sessionModel.set(targetSessionId, { contextWindow: window, modelKey });
+      knownSessions.add(targetSessionId);
+      // 子会话（子代理 / workflow actor）可能带着上一次运行留下的落库读数恢复；
+      // 首次为它绑模型时从同一个 db handle 补读一次。
+      primeSession(targetSessionId);
     },
-    record: ({ at = Date.now(), usage }) => {
+    record: ({ at = Date.now(), usage, sessionId: targetSessionId = sessionId }) => {
       const inputTokens = getModelUsageContextTokens(usage);
+      const model = sessionModel.get(targetSessionId);
+      const contextWindow = model?.contextWindow;
+      const modelKey = model?.modelKey ?? null;
       // provider 没报 input（某些 sidecar/错误路径）时写 0 只会把「不知道」说成
       // 「很空」，而 0% 会让 scheduler 一直 defer——所以宁可保持上一次的读数。
       //
@@ -540,15 +577,26 @@ export function createMagicContextUsageRecorder(
       if (inputTokens === undefined || contextWindow === undefined || contextWindow <= 0) {
         // 「没记上」是异常而不是常态：它意味着 transform 会一直看到 0% 并永远 defer。
         // 所以这条走 info 而不是 debug——默认日志级别下它必须看得见。
-        note("info", "magic_context.usage_skipped", {
-          inputTokens: inputTokens ?? null,
-          contextWindow: contextWindow ?? null,
-        });
+        note(
+          "info",
+          "magic_context.usage_skipped",
+          {
+            inputTokens: inputTokens ?? null,
+            contextWindow: contextWindow ?? null,
+          },
+          targetSessionId,
+        );
         return;
       }
+      knownSessions.add(targetSessionId);
       const percentage = (inputTokens / contextWindow) * 100;
-      note("debug", "magic_context.usage_recorded", { inputTokens, contextWindow, percentage });
-      contextUsageMap.set(sessionId, {
+      note(
+        "debug",
+        "magic_context.usage_recorded",
+        { inputTokens, contextWindow, percentage },
+        targetSessionId,
+      );
+      contextUsageMap.set(targetSessionId, {
         usage: { inputTokens, percentage },
         updatedAt: at,
         lastResponseTime: at,
@@ -557,11 +605,11 @@ export function createMagicContextUsageRecorder(
         hasUsageTokens: true,
       });
       if (!db) {
-        notifyRecorded();
+        notifyRecorded(targetSessionId);
         return;
       }
       try {
-        updateSessionMeta(db, sessionId, {
+        updateSessionMeta(db, targetSessionId, {
           lastContextPercentage: percentage,
           lastInputTokens: inputTokens,
           lastResponseTime: at,
@@ -574,14 +622,19 @@ export function createMagicContextUsageRecorder(
         });
       } catch (error) {
         // 落库失败只影响下一个进程的第一 pass，本进程这一轮仍用内存读数。
-        note("info", "magic_context.usage_persist_failed", {
-          detail: error instanceof Error ? error.message : String(error),
-        });
+        note(
+          "info",
+          "magic_context.usage_persist_failed",
+          {
+            detail: error instanceof Error ? error.message : String(error),
+          },
+          targetSessionId,
+        );
       }
       // 落库之后才通知：观察者要读的就是刚落库的那几列。
-      notifyRecorded();
+      notifyRecorded(targetSessionId);
     },
-    readUsage: () => contextUsageMap.get(sessionId)?.usage ?? null,
+    readUsage: (targetSessionId = sessionId) => contextUsageMap.get(targetSessionId)?.usage ?? null,
   };
 }
 
@@ -1424,7 +1477,9 @@ export async function createMagicContextTurnTransform(
     // 拿 `null`，与 S24 的 provisional-zero 行为逐字相同。
     ...(options.usageRecorder === undefined
       ? {}
-      : { readLiveUsage: options.usageRecorder.readUsage }),
+      : {
+          readLiveUsage: (sessionId: string) => options.usageRecorder?.readUsage(sessionId) ?? null,
+        }),
     ...(options.createSidecarModel === undefined
       ? {}
       : { createSidecarModel: options.createSidecarModel }),
@@ -1449,7 +1504,12 @@ export async function createMagicContextTurnTransform(
       sink,
     );
   };
-  options.usageRecorder?.onUsageRecorded(publishUsageSummary);
+  // 投影层的 usage 回调只认识本 App 的主会话（`workspace-model-runtime.ts` 闭包固定
+  // 用主 sessionId 调 `updateMagicContextUsage`）；子代理 / workflow actor 的读数仍
+  // 落各自的 session_meta 并驱动自己的 transform，但不能覆盖主会话面板。
+  options.usageRecorder?.onUsageRecorded((recordedSessionId) => {
+    if (recordedSessionId === options.sessionId) publishUsageSummary();
+  });
 
   const deps = buildTransformDeps(config, db, options, historian);
   // ③ 热生效（D-12 第三段）：bridge 订阅 ConfigPort，配置变更即 bump
@@ -1511,8 +1571,11 @@ export async function createMagicContextTurnTransform(
    *     在当轮末尾刷新。提前绑定只会让这两处更准，不会互相覆盖出错——同一个
    *     `input.model`，幂等。
    */
-  const bindLiveModel = (model: MagicContextTurnTransformInput["model"]): void => {
-    historian.noteLiveModel(model);
+  const bindLiveModel = (
+    model: MagicContextTurnTransformInput["model"],
+    sessionId: string = options.sessionId,
+  ): void => {
+    historian.noteLiveModel(model, sessionId);
     // FORK（impl-historian-inherit）：inherit 模式下折叠模型 = 会话模型，而包内
     // transform 每个 pass 从 `deps.historianModel` 现读（包内 transform.ts:1771
     // `historianRun?.model ?? deps.historianModel`）。deps 是本工厂持有的活对象
@@ -1520,28 +1583,33 @@ export async function createMagicContextTurnTransform(
     // 同一处，否则 transform 只会看到装配期的空值。输出上限同理：它按 live 模型
     // 声明的 maxOutputTokens 夹紧（historian host 的 getter 给活值）。
     if (historian.historianModelMode === "inherit") {
-      const resolved = historian.getHistorianModel();
+      const resolved = historian.getHistorianModel(sessionId);
       if (resolved === undefined) {
         delete deps.historianModel;
       } else {
         deps.historianModel = resolved;
       }
-      const maxOutputTokens = historian.historianMaxOutputTokens;
+      const maxOutputTokens = historian.getHistorianMaxOutputTokens(sessionId);
       if (maxOutputTokens === undefined) {
         delete deps.historianMaxOutputTokens;
       } else {
         deps.historianMaxOutputTokens = maxOutputTokens;
       }
     }
-    options.usageRecorder?.noteLiveModel(model);
+    options.usageRecorder?.noteLiveModel(model, sessionId);
   };
-  const notifyPassSucceeded = (model: MagicContextTurnTransformInput["model"]): void => {
-    bindLiveModel(model);
+  const notifyPassSucceeded = (
+    model: MagicContextTurnTransformInput["model"],
+    sessionId: string = options.sessionId,
+  ): void => {
+    bindLiveModel(model, sessionId);
     // fire-and-forget：本行绝不 await。调度器自己合并同会话的连续触发、自己 drain、
     // 自己 abort——让 UI 等一个可能跑几十秒的 historian 是错的。
-    historian.historianScheduler?.notifyTurnSuccess({ sessionId: options.sessionId });
-    // D-13 ①：这一 pass 刚改过 compartments / dropped / 缓存块。
-    publishUsageSummary();
+    // 这里必须用**本次 transform 的 sessionId**：子代理与 workflow actor 每一轮都是
+    // 独立会话，通知成主会话只会给父会话排一次空 pass，子会话自己的账本永远不动。
+    historian.historianScheduler?.notifyTurnSuccess({ sessionId });
+    // D-13 ①：这一 pass 刚改过主会话的 compartments / dropped / 缓存块时才推面板。
+    if (sessionId === options.sessionId) publishUsageSummary();
   };
   // FORK（MF-05）：会话/进程关闭时按 **drain → shutdown → dispose** 的顺序收口。
   //
@@ -1955,7 +2023,7 @@ export function createZCodeMagicContextTurnTransformPort(
      *
      * 缺席（Step 19b 的单测走的就是这条）时端口行为与 R-2 之前逐行相同。
      */
-    onTurnStart?: (model: MagicContextTurnTransformInput["model"]) => void;
+    onTurnStart?: (model: MagicContextTurnTransformInput["model"], sessionId: string) => void;
     /**
      * FORK（S24 / D-6）：每 pass 成功后的 historian 后台驱动。**刻意不在 core 的
      * turn-loop 上挂点**——那要求改 turn-loop 语义（本 fork 的纪律禁区）。本端口
@@ -1964,7 +2032,7 @@ export function createZCodeMagicContextTurnTransformPort(
      *
      * 缺席（Step 19b 的单测走的就是这条）时端口行为与 S19b 逐行相同。
      */
-    onPassSucceeded?: (model: MagicContextTurnTransformInput["model"]) => void;
+    onPassSucceeded?: (model: MagicContextTurnTransformInput["model"], sessionId: string) => void;
     /**
      * FORK（MF-04）：`onPassSucceeded` 之后**有界**地等调度器那一次后台 pass 落定。
      *
@@ -2087,7 +2155,7 @@ export function createZCodeMagicContextTurnTransformPort(
     // 让 usage recorder 的百分比分母在这一轮的第一pass 之前就位（破除「pass 成功
     // 才绑窗口」的鸡生蛋死结）。失败路径（fail-open / LKG replay）也不例外地已绑：
     // 它们同样会产生 model_complete，读数一样要落得下。
-    if (port.onTurnStart !== undefined) port.onTurnStart(input.model);
+    if (port.onTurnStart !== undefined) port.onTurnStart(input.model, input.sessionId);
     // 数组浅快照：`borrowReadOnlyRuntimeEntries` 的契约要求跨 await 前做数组快照，
     // 且 transform 只允许就地改这份投影。
     const snapshot = snapshotRuntimeEntries(input.entries as readonly ZCodeRuntimeEntry[]);
@@ -2194,7 +2262,7 @@ export function createZCodeMagicContextTurnTransformPort(
     // historian 后台驱动：**只在 transform 成功时**触发。`fail_open` 那条路径
     // 意味着这一 pass 什么都没做（放行了未改写的请求），此时驱动 historian 是
     // 在替一次已经失败的折叠再调度一次——所以严格排除。
-    if (port.onPassSucceeded !== undefined) port.onPassSucceeded(input.model);
+    if (port.onPassSucceeded !== undefined) port.onPassSucceeded(input.model, input.sessionId);
     // FORK（MF-04）：调度器新起的那次 pass 也要有界 settle，理由同
     // `settleInFlightHistorian`——进程会退出。失败/拒绝由钩子自己吞掉：它本来就不该
     // 影响这一轮请求（上面那次 settle 也是同样的处置）。

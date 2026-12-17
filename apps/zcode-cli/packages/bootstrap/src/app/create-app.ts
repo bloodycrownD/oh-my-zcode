@@ -87,6 +87,7 @@ import { createDynamicWorkflowSnippetService } from "./dynamic-workflow-snippet-
 import { createModelCatalogPort } from "./model-catalog-port.js";
 import { assembleMagicContext, loadMagicContextAssembly } from "./magic-context-assembly.js";
 import { composeMagicContextUsageSink } from "./magic-context-usage-sink.js";
+import { magicContextWorkflowChildRuntimeDeps } from "./magic-context-child-runtime.js";
 import { createDynamicWorkflowRunProgressSink } from "./dynamic-workflow-run-progress-sink.js";
 import { createScriptWorkflowAgentRuntime } from "./script-workflow-child-runtime.js";
 import { workflowActorModelPolicy } from "./workflow-actor-model.js";
@@ -594,6 +595,60 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
     // runtime 与 expert workflow facade 都**共享**父会话这一份 factory——Registry 视图更新后
     // 新建的 Model 才看得到，child 不各自冻结一份。
     const modelFactory = providerModelRuntime.modelFactory;
+
+    // magic-context 的加载门、usage recorder 与 transform 装配全部收敛在
+    // `magic-context-assembly.ts`；本文件只留这一处调用与下面的注入点。
+    const { assembly: magicContextAssembly, usageRecorder: magicContextUsageRecorder } =
+      await loadMagicContextAssembly({
+        enabled: runtimeConfig.magicContext?.enabled === true,
+        logger,
+        sessionId,
+        providerRegistry: options.providerRegistry,
+        getRuntime,
+        readConfiguredDefaultModelSelection,
+      });
+
+    // FORK（MF-05）：magic-context 的关闭钩子由装配工厂**注册**回来，而不是这里
+    // 拿它的内部对象——后者会把 drain/shutdown/dispose 的顺序知识泄到装配层。
+    // 缺席 = 没装 magic-context（flag 关或 DB 开不出来），此时不注入 session facade。
+    // magic-context 装配（turn transform / 提示词段 / 工具描述求值器 / close 钩子）
+    // 整体在 `magic-context-assembly.ts`；本文件只留这一次调用与下面三处注入点。
+    const magicContext = magicContextAssembly
+      ? await assembleMagicContext({
+          assembly: magicContextAssembly,
+          enabled: runtimeConfig.magicContext?.enabled === true,
+          logger,
+          sessionId,
+          workingDirectory,
+          configPort: configResult.configPort,
+          configDomain: (configResult.config as { magicContext?: unknown }).magicContext,
+          sessionStore,
+          processExitsAfterTurn: options.processExitsAfterTurn ?? true,
+          ...(options.onMagicContextUsage === undefined
+            ? {}
+            : { onMagicContextUsage: options.onMagicContextUsage }),
+          providerRegistry: options.providerRegistry,
+          modelFactory,
+          traceContext,
+          ...(magicContextUsageRecorder === undefined
+            ? {}
+            : { usageRecorder: magicContextUsageRecorder }),
+        })
+      : undefined;
+
+    // FORK（S24）：把 recorder 挂进事件扇出。主会话、Agent 子代理与 workflow actor
+    // 各自的 `model_complete` 按事件自带 `sessionId` 分开记账（父子运行时共享这套
+    // 外部 sink 扇出）；sidecar 调用的 querySource 不同，由 sink 过滤掉。
+    const magicContextEventSink = composeMagicContextUsageSink(
+      options.eventSink,
+      magicContextUsageRecorder,
+    );
+    // 子会话（workflow actor / legacy script workflow / expert workflow）共用同一份
+    // 压缩 transform；上游子运行时构造文件只保留中性 extraRuntimeDeps 扩展位。
+    const workflowChildExtraRuntimeDeps = magicContextWorkflowChildRuntimeDeps(
+      magicContext?.turnTransform,
+    );
+
     const scriptWorkflowFacade = createScriptWorkflowBridge({
       appOptions: options,
       appVersion,
@@ -615,6 +670,7 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       storageRoot,
       traceContext,
       workingDirectory,
+      extraRuntimeDeps: workflowChildExtraRuntimeDeps,
     });
 
     // workflow run service：CreateWorkflow 的确认窗 Allow 之后真启动引擎的那一侧。
@@ -683,6 +739,7 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
                   sessionStore,
                   storageRoot,
                   workingDirectory,
+                  extraRuntimeDeps: workflowChildExtraRuntimeDeps,
                 },
                 // persona 不再经 request.opts.systemPrompt 整段替换子代理的系统提示，而是经
                 // workflowActor 叠加到基座之上。
@@ -762,45 +819,6 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       currentSelection: () => getRuntime().getSessionModelSelection(),
     });
 
-    // magic-context 的加载门、usage recorder 与 transform 装配全部收敛在
-    // `magic-context-assembly.ts`；本文件只留这一处调用与下面的注入点。
-    const { assembly: magicContextAssembly, usageRecorder: magicContextUsageRecorder } =
-      await loadMagicContextAssembly({
-        enabled: runtimeConfig.magicContext?.enabled === true,
-        logger,
-        sessionId,
-        providerRegistry: options.providerRegistry,
-        getRuntime,
-        readConfiguredDefaultModelSelection,
-      });
-
-    // FORK（MF-05）：magic-context 的关闭钩子由装配工厂**注册**回来，而不是这里
-    // 拿它的内部对象——后者会把 drain/shutdown/dispose 的顺序知识泄到装配层。
-    // 缺席 = 没装 magic-context（flag 关或 DB 开不出来），此时不注入 session facade。
-    // magic-context 装配（turn transform / 提示词段 / 工具描述求值器 / close 钩子）
-    // 整体在 `magic-context-assembly.ts`；本文件只留这一次调用与下面三处注入点。
-    const magicContext = magicContextAssembly
-      ? await assembleMagicContext({
-          assembly: magicContextAssembly,
-          enabled: runtimeConfig.magicContext?.enabled === true,
-          logger,
-          sessionId,
-          workingDirectory,
-          configPort: configResult.configPort,
-          configDomain: (configResult.config as { magicContext?: unknown }).magicContext,
-          sessionStore,
-          processExitsAfterTurn: options.processExitsAfterTurn ?? true,
-          ...(options.onMagicContextUsage === undefined
-            ? {}
-            : { onMagicContextUsage: options.onMagicContextUsage }),
-          providerRegistry: options.providerRegistry,
-          modelFactory,
-          traceContext,
-          ...(magicContextUsageRecorder === undefined
-            ? {}
-            : { usageRecorder: magicContextUsageRecorder }),
-        })
-      : undefined;
     runtime = new AgentRuntime(sessionId, runtimeConfig, {
       // 主代理的模型请求过治理器的 observer：立即放行，但让治理器看见它的 429 / 成功。
       modelRequestAdmission: workflowConcurrencyGovernor.observer(),
@@ -836,11 +854,9 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
             }))
           : undefined,
       mcpPort,
-      // FORK（S24）：把 recorder 挂进事件扇出。`model_complete` 是主会话每一次
-      // provider 请求的 usage 落点（`querySource === "main_turn"` 才是主会话；
-      // 标题生成/压缩/子代理的模型调用也会发这个事件，它们不是用户可见的上下文，
-      // 混进来会把占比算成"侧车小请求"——与 event-reducer 的同一条判据）。
-      eventSink: composeMagicContextUsageSink(options.eventSink, magicContextUsageRecorder),
+      // FORK（S24）：把 recorder 挂进事件扇出。主会话、Agent 子代理与 workflow actor
+      // 的 `model_complete` 都按事件自带 sessionId 记账（见 magic-context-usage-sink）。
+      eventSink: magicContextEventSink,
       modelFactory,
       modelIoDir,
       resolveEffectiveModelSelection: options.resolveEffectiveModelSelection,
@@ -931,7 +947,7 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       artifactStore,
       cliStorageRoot,
       configResult,
-      eventSink: options.eventSink,
+      eventSink: magicContextEventSink,
       imageProcessorPort,
       pdfDocumentPort,
       logger,
@@ -946,6 +962,7 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       storageRoot,
       traceContext,
       workingDirectory,
+      extraRuntimeDeps: workflowChildExtraRuntimeDeps,
     });
     const sessionFacade = createSessionFacade({
       // App 关闭时停下本会话拥有的 dwf run：

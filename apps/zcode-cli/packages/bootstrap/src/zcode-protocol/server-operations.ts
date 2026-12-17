@@ -2400,8 +2400,8 @@ export async function registerForkedSession(
   if (options.inheritLatestTarget) {
     await inheritForkedSessionTarget(context, record, forkRecord, fork.forkedSessionId);
   }
-  // 子会话是从父会话 fork 出来的这一事实要留给子会话的首轮使用（magic-context 的
-  // 折叠状态继承）。`resume()` 之前登记：resume 之后子会话随时可能开始第一轮。
+  // 子会话是从父会话 fork 出来的这一事实要留给子会话的首轮使用（折叠状态继承）。
+  // `resume()` 之前登记：resume 之后子会话随时可能开始第一轮。
   if (fork.parentSessionId) {
     noteForkedSession(fork.parentSessionId, fork.forkedSessionId);
   }

@@ -113,10 +113,13 @@ export interface MagicContextHistorianHostDeps {
    * 解 protected-tail 边界。返回 `null` = 「还没量到」，不是「很空」——两个值让
    * 边界解出的可跑头部宽度不同，混为一谈会切进本该保护的尾巴。
    *
+   * 入参是当前 pass 的 sessionId：主会话、Agent 子代理与 workflow actor 各自有
+   * 独立的占用读数。
+   *
    * S24 之前这里恒为 `null`（`usage:null` provisional-zero），因为 `contextUsageMap`
    * 没有生产者。S24 补上 recorder 之后可以给真读数了。
    */
-  readLiveUsage?: () => ContextUsage | null;
+  readLiveUsage?: (sessionId: string) => ContextUsage | null;
   /** 会话的根 trace；sidecar 请求在它下面开子 span，于是日志能串回同一轮。 */
   traceContext?: TraceContext;
 }
@@ -140,8 +143,10 @@ export interface MagicContextHistorianHost {
   /**
    * 当前生效的折叠模型 key：explicit → 配置值；inherit → live 绑定（尚未绑定时
    * undefined）；off → undefined。**这就是喂给包侧的唯一模型入口**。
+   *
+   * `sessionId` 缺省为主会话；子代理 / workflow actor 用各自的绑定。
    */
-  getHistorianModel: () => string | undefined;
+  getHistorianModel: (sessionId?: string) => string | undefined;
   fallbackModels: readonly string[];
   historianTwoPass: boolean;
   /**
@@ -151,17 +156,25 @@ export interface MagicContextHistorianHost {
   historianMaxOutputTokens?: number;
   historianTimeoutMs: number;
   /** historian 自身的窗口决定 chunk 预算；historian 模型未知时用保守回退。 */
-  getHistorianChunkTokens: () => number;
+  getHistorianChunkTokens: (sessionId?: string) => number;
+  /** 指定会话的折叠输出上限（缺省主会话）——sidecar 按该会话的模型上限夹紧。 */
+  getHistorianMaxOutputTokens: (sessionId?: string) => number | undefined;
   /** turn 成功后 fire-and-forget 触发一次后台 pass。缺席 = historian 没装。 */
   historianScheduler?: HistorianScheduler;
   /**
    * 每 pass 用本轮真实模型刷新主模型窗口。后台 pass 的 protected-tail 边界按
    * **主模型**的窗口解，所以这条事实必须来自 turn，而不是装配期猜一个。
    *
+   * `sessionId` 缺省为主会话，避免破坏旧调用面；子代理 / workflow actor 按各自
+   * 实际执行模型绑定，避免拿父会话窗口去解子会话边界。
+   *
    * FORK（impl-historian-inherit）：inherit 模式下这里同时刷新**折叠模型自身**：
    * 记下 live 绑定的 key，并惰性重解它的窗口与输出上限（装配期没有 Model 可读）。
    */
-  noteLiveModel: (model: Pick<Model, "properties" | "providerId" | "modelId">) => void;
+  noteLiveModel: (
+    model: Pick<Model, "properties" | "providerId" | "modelId">,
+    sessionId?: string,
+  ) => void;
   /** 关闭时终止在飞的 historian（会话关闭 / App 退出）。 */
   /**
    * 幂等。先 abort 宿主信号（在飞的 sidecar 请求立刻停，MF-03），再停调度器
@@ -373,14 +386,20 @@ export function createMagicContextHistorianHost(
 
   // 主模型窗口：每 pass 由 `noteLiveModel` 刷新。装配期没有 turn，也就还没有事实。
   let mainContextLimit = UNKNOWN_MAIN_CONTEXT_LIMIT;
+  // 一个进程服务父会话与子代理 / workflow actor；窗口、折叠模型与 chunk 预算按
+  // sessionId 各存一份，全局变量只保留给旧调用面与最近绑定的默认值。
+  const mainContextLimitBySession = new Map<string, number>();
   // historian 自身的窗口决定 chunk 预算。explicit 模式装配期从造出来的 Model 上
   // 读一次；inherit 模式绑不到会话模型，用保守回退起步，等 noteLiveModel 补解。
   let historianContextLimit = UNKNOWN_HISTORIAN_CONTEXT_LIMIT;
+  const historianContextLimitBySession = new Map<string, number>();
   // inherit 模式下的 live 绑定 key（会话当前生效的折叠模型）。未绑定时 undefined。
   let liveHistorianModelKey: string | undefined;
+  const liveHistorianModelKeyBySession = new Map<string, string>();
 
   let hiddenCompletionExecutor: HiddenCompletionExecutor | undefined;
   let historianMaxOutputTokens: number | undefined = config.historian.maxTokens;
+  const historianMaxOutputTokensBySession = new Map<string, number>();
   // 提成局部 const：属性访问的收窄不会跨闭包边界存活（buildExecutor 在下面用）。
   const createSidecarModel = deps.createSidecarModel;
   // sidecar 调用面按请求现读 `run.model`（模型无关），所以同一条调用面 inherit
@@ -423,18 +442,26 @@ export function createMagicContextHistorianHost(
     }
   }
 
-  const getHistorianChunkTokens = (): number => deriveHistorianChunkTokens(historianContextLimit);
+  const getHistorianChunkTokens = (sessionId: string = deps.sessionId): number =>
+    deriveHistorianChunkTokens(
+      historianContextLimitBySession.get(sessionId) ?? historianContextLimit,
+    );
 
   /**
    * 三态解析后的**具体 key**——喂给包侧（runPass 与 TransformDeps）的唯一入口。
    * explicit → 配置值；inherit → live 绑定（尚未绑定时 undefined）；off → 永远
    * undefined（关着的 historian 没有模型可言）。
    */
-  const getHistorianModel = (): string | undefined => {
+  const getHistorianModel = (sessionId: string = deps.sessionId): string | undefined => {
     if (historianModelMode === "explicit") return configuredModel;
-    if (historianModelMode === "inherit") return liveHistorianModelKey;
+    if (historianModelMode === "inherit") {
+      return liveHistorianModelKeyBySession.get(sessionId) ?? liveHistorianModelKey;
+    }
     return undefined;
   };
+
+  const getHistorianMaxOutputTokens = (sessionId: string = deps.sessionId): number | undefined =>
+    historianMaxOutputTokensBySession.get(sessionId) ?? historianMaxOutputTokens;
 
   const runPass = (
     sessionId: string,
@@ -447,15 +474,15 @@ export function createMagicContextHistorianHost(
       executor: hiddenCompletionExecutor,
       sessionId,
       directory: deps.workingDirectory,
-      historianModel: getHistorianModel(),
+      historianModel: getHistorianModel(sessionId),
       fallbackModels,
       historianTwoPass,
-      historianMaxOutputTokens,
+      historianMaxOutputTokens: getHistorianMaxOutputTokens(sessionId),
       historianTimeoutMs,
-      historianChunkTokens: getHistorianChunkTokens(),
+      historianChunkTokens: getHistorianChunkTokens(sessionId),
       executeThresholdPercentage,
-      mainContextLimit,
-      liveUsage: deps.readLiveUsage?.() ?? null,
+      mainContextLimit: mainContextLimitBySession.get(sessionId) ?? mainContextLimit,
+      liveUsage: deps.readLiveUsage?.(sessionId) ?? null,
       forceDrainQuota,
       ...(signal === undefined ? {} : { signal }),
     });
@@ -506,27 +533,39 @@ export function createMagicContextHistorianHost(
     },
     historianTimeoutMs,
     getHistorianChunkTokens,
+    getHistorianMaxOutputTokens,
     ...(historianScheduler === undefined ? {} : { historianScheduler }),
-    noteLiveModel: (model) => {
+    noteLiveModel: (model, sessionId = deps.sessionId) => {
       const window = model.properties?.contextWindow;
-      if (typeof window === "number" && window > 0) mainContextLimit = window;
+      if (typeof window === "number" && window > 0) {
+        mainContextLimit = window;
+        mainContextLimitBySession.set(sessionId, window);
+      }
       if (historianModelMode !== "inherit") return;
       // live 绑定：与主模型窗口同步刷新。用包内 `resolveModelKey` 而不是自己拼
       // 字符串——宿主另写一份 key 规范化迟早与包内漂移（usage recorder 同理）。
       const key = resolveModelKey(model.providerId, model.modelId);
       if (key === undefined) return;
       liveHistorianModelKey = key;
+      liveHistorianModelKeyBySession.set(sessionId, key);
       // 惰性解析折叠模型自己的窗口与输出上限。造不出 Model 时（provider 此刻
       // 不可用）保持上一次的有效值而不是清零：128k 回退与缺省输出上限是未绑定
       // 期的起点，绑定失败时退回那个起点比「窗口变 0」安全。
       const liveModel = createSidecarModel?.(key);
       if (liveModel) {
-        const window = liveModel.properties?.contextWindow;
-        if (typeof window === "number" && window > 0) historianContextLimit = window;
+        const contextWindow = liveModel.properties?.contextWindow;
+        if (typeof contextWindow === "number" && contextWindow > 0) {
+          historianContextLimit = contextWindow;
+          historianContextLimitBySession.set(sessionId, contextWindow);
+        }
         historianMaxOutputTokens = resolveHistorianMaxOutputTokens(config, liveModel);
       } else {
         historianContextLimit = UNKNOWN_HISTORIAN_CONTEXT_LIMIT;
+        historianContextLimitBySession.set(sessionId, UNKNOWN_HISTORIAN_CONTEXT_LIMIT);
         historianMaxOutputTokens = resolveHistorianMaxOutputTokens(config);
+      }
+      if (historianMaxOutputTokens !== undefined) {
+        historianMaxOutputTokensBySession.set(sessionId, historianMaxOutputTokens);
       }
     },
     shutdown: () => {

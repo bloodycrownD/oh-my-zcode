@@ -67,6 +67,8 @@ interface CreateWorkflowFacadeDeps {
   storageRoot: string;
   traceContext: TraceContext;
   workingDirectory: string;
+  /** FORK（宿主扩展位）：装配层注入的额外子运行时依赖；上游文件只留中性扩展位。 */
+  extraRuntimeDeps?: Partial<AgentRuntimeDeps>;
 }
 
 export function createWorkflowFacade(deps: CreateWorkflowFacadeDeps): WorkflowFacade {
@@ -290,6 +292,7 @@ function createWorkflowChildRuntime(
       workingDirectory: deps.workingDirectory,
     },
     {
+      ...(deps.extraRuntimeDeps ?? {}),
       eventStore: createInMemorySessionEventStore(),
       sessionStore: deps.sessionStore,
       logger: deps.logger,

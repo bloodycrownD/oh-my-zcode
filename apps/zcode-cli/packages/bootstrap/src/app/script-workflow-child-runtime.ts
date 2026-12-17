@@ -55,6 +55,12 @@ export interface ScriptWorkflowAgentRuntimeDeps {
   sessionStore: SessionStorePort;
   storageRoot: string;
   workingDirectory: string;
+  /**
+   * FORK（宿主扩展位）：由装配层注入的额外运行时依赖（子会话能力端口等）。
+   * 上游文件只保留这个中性扩展位，具体端口接线留在 bootstrap 的 fork 装配模块里，
+   * 避免把上游文件变成新的能力端口冲突面。
+   */
+  extraRuntimeDeps?: Partial<AgentRuntimeDeps>;
 }
 
 export function createScriptWorkflowAgentRuntime(input: {
@@ -140,9 +146,7 @@ export function createScriptWorkflowAgentRuntime(input: {
       ...(input.workflowSubmitPort && input.workflowSubmitSchema
         ? { workflowSubmitSchema: input.workflowSubmitSchema }
         : {}),
-      ...(input.workflowEscalatePort
-        ? { workflowEscalatePort: input.workflowEscalatePort }
-        : {}),
+      ...(input.workflowEscalatePort ? { workflowEscalatePort: input.workflowEscalatePort } : {}),
       ...(input.modelRequestAdmission
         ? { modelRequestAdmission: input.modelRequestAdmission }
         : {}),
@@ -157,6 +161,7 @@ function createRuntimeDeps(
   clientPortsContext: ChildClientPortsContext,
 ): ConstructorParameters<typeof AgentRuntime>[2] {
   return {
+    ...(deps.extraRuntimeDeps ?? {}),
     appVersion: deps.appVersion,
     artifactStore: deps.artifactStore,
     contextSourcePort:
