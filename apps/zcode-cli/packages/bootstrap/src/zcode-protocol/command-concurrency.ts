@@ -125,12 +125,8 @@ export const COMMAND_CONCURRENCY = {
   // ─── workspace/*：四个 read 归只读，其余一律变更（写盘 / 改 registry / 跑模型）──
   [zcodeProtocolMethods.workspaceReadPresentation]: "readonly", // 读 slash 命令目录，无写
   [zcodeProtocolMethods.workspaceReadPromptLanguage]: "readonly",
-  [zcodeProtocolMethods.workspaceReadMagicContextConfig]: "readonly",
-  [zcodeProtocolMethods.workspaceListMagicContextMemories]: "readonly",
   [zcodeProtocolMethods.workspaceHookTrustGrant]: "mutating", // 写信任事实 + 扇出通知
   [zcodeProtocolMethods.workspaceUpdateInteractionPreferences]: "mutating",
-  [zcodeProtocolMethods.workspaceUpdateMagicContextConfig]: "mutating", // 写盘 + 内存双写
-  [zcodeProtocolMethods.workspaceArchiveMagicContextMemories]: "mutating", // 软删
   [zcodeProtocolMethods.workspaceUpdatePromptLanguage]: "mutating",
   [zcodeProtocolMethods.workspaceUpdateModelIoPreferences]: "mutating",
   [zcodeProtocolMethods.workspaceUpdateDynamicWorkflowPolicy]: "mutating",

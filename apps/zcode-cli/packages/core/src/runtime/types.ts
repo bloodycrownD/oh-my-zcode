@@ -19,8 +19,6 @@ import type {
 } from "@zcode/contracts";
 import type { EffectiveModelSelectionResult } from "@zcode/shared/model-selection";
 import type { RuntimeMessageEntry } from "../agent/message-history.js";
-import type { MagicContextTurnTransform } from "./helpers/magic-context-turn-transform.js";
-import type { MagicContextPromptSectionResolver } from "./helpers/magic-context-prompt-section.js";
 import type {
   CollaborationMode,
   EmbeddedSearchBackend,
@@ -187,16 +185,6 @@ export interface AgentRuntimeConfig {
   /** 根 Session runtime 创建时固定；false 只关闭 Bash 的 bfs/ugrep prelude。 */
   nativeSearchEnhancementsEnabled?: boolean;
   memory?: MemoryRuntimeConfig;
-  /**
-   * Step 19b：magic-context（`features.magicContext`，S19a 落地的门控）运行时开关。
-   * 值来自 `RuntimeConfig.features.magicContext`——bootstrap 的
-   * `resolveAppRuntimeConfig` 把它投影到这里。`undefined`/`false` 都表示关闭：
-   * 用户显式关掉时是零成本退路（T-M8 语义），装配层连 transform 实例都不创建。
-   * Step 23 接 ConfigPort 热更新后，运行中改配置必须立刻生效。
-   */
-  magicContext?: {
-    enabled?: boolean;
-  };
   /** 历史恢复允许未绑定；只有完整选择才能创建本轮执行 Model。 */
   modelSelection?: ModelSelection;
   titleGeneration?: {
@@ -421,36 +409,6 @@ export interface AgentRuntimeDeps {
   now?: () => Date;
   isRemoteWorkspace?: () => boolean;
   memoryRoot?: string;
-  /**
-   * Step 19b：每请求的 magic-context transform 端口。在场即注册门——装配层在
-   * `features.magicContext === false` 时不构造它，于是关闭态下 core 这条路径连
-   * 一次判空之外什么都不做（T-M8）。
-   */
-  magicContextTurnTransform?: MagicContextTurnTransform;
-  /**
-   * FORK（bugfix-batch-20261011 / Step 13）：`## Magic Context` 段的装配入口
-   * （同步）。缺席 = 本会话没有 magic-context 提示词段，context builder 回落到原生
-   * `# Memory` 段（互斥裁定见 `context/sections/magic-context.ts`）。bootstrap 在
-   * `features.magicContext` 开着时注入；端口形状见
-   * `runtime/helpers/magic-context-prompt-section.ts`。
-   */
-  magicContextPromptSection?: MagicContextPromptSectionResolver;
-  /**
-   * FORK（bugfix-batch-20261011 / Step 14）：prompt-surface 的 preset 分档描述求值器。
-   *
-   * `prompt_surface.default` / `prompt_surface.models` 决定这批 ctx_* 工具注册时用 full
-   * 还是 light 档描述；light 档文案在包侧 `light-descriptions`（宿主不得自抄），所以这里
-   * 收求值器而不是字面量表，由 bootstrap 把包侧
-   * `createPromptSurfaceRuntime().resolveRegistration().descriptionFor` 投影进来。
-   *
-   * 两个注册入口（首次装配与 embedded-search 分支刷新）共用同一个推导，见
-   * `runtime/helpers/magic-context-tool-surface.ts` 的 `resolveMagicContextPromptSurfaceOptions`。
-   */
-  magicContextToolDescription?: (input: {
-    toolId: string;
-    fullDescription: string;
-    modelKey?: string;
-  }) => string;
   /**
    * FORK（bugfix-batch-20261011 / Step 6）：内置子智能体模型 override 的
    * per-spawn 活读源（bootstrap 读 agents-state.json，带内容缓存）。每次 spawn

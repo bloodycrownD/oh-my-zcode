@@ -155,10 +155,19 @@ async function readSettingsWithMeta(): Promise<ReadSettingsResult> {
         needsMigrationPersist: false,
       };
     }
-    debugLog("read result:", JSON.stringify(result.data));
+    // 旧原生「应用记忆」开关已退场：设置加载时无条件归零并回写，避免存量 true 继续送到运行时。
+    // 归零放在读取边界而不是某个设置分区里，用户无需进入已删除的分区也会完成迁移。
+    const retiredLegacyMemorySwitch = result.data.memoryEnabled === true;
+    const settings = retiredLegacyMemorySwitch
+      ? { ...result.data, memoryEnabled: false }
+      : result.data;
+    if (retiredLegacyMemorySwitch) {
+      log("retiring legacy memoryEnabled switch in settings");
+    }
+    debugLog("read result:", JSON.stringify(settings));
     return {
-      settings: result.data,
-      needsMigrationPersist: shouldPersistSettingsMigrations(rawValue),
+      settings,
+      needsMigrationPersist: retiredLegacyMemorySwitch || shouldPersistSettingsMigrations(rawValue),
     };
   } catch (err) {
     if (

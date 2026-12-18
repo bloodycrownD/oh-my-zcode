@@ -1,7 +1,7 @@
 /**
  * FORK（prompt-language-option）：模型语言（agent 系统提示词语言）读写。
  *
- * 三段顺序（与 magic-context-config.ts 同一条纪律，不能调换）：
+ * 三段顺序（不能调换）：
  *
  *   ① 校验 → ② 写盘 → ③ configPort.set + runtime.updateConfig
  *
@@ -9,7 +9,7 @@
  * 会话——若先推送再写盘，用户会看到「新值已生效」然后磁盘写失败，得到内存与磁盘
  * 永久分叉的进程。反过来最坏只是「磁盘已改但本次进程未生效」，重启即追上。
  *
- * 与 magic-context 的两点差异：
+ * 两点注意：
  *   1. 载荷是**单标量**（"auto" | "zh-CN" | "en-US"），没有「整域替换」语义，因此
  *      不需要先读后写的配对纪律；read 方法只为设置页渲染 effective 初值而存在。
  *   2. 除了 `ConfigPort.set`（配置事实），还要调 `runtime.updateConfig({ language })`
@@ -98,8 +98,8 @@ export async function updatePromptLanguage(
     params.promptLanguage,
   );
 
-  // ③ 内存 + 热更新。逐个 resident session 推（与 magic-context 同一理由：每个 App
-  // 持有自己的 ConfigPort 与 runtime）。没有活跃 session 时只落盘，下次建 App 时
+  // ③ 内存 + 热更新。逐个 resident session 推（每个 App 持有自己的 ConfigPort 与
+  // runtime）。没有活跃 session 时只落盘，下次建 App 时
   // `createConfig` 会重新读文件。
   const effectiveLanguage = resolveEffectivePromptLanguage(
     params.promptLanguage,

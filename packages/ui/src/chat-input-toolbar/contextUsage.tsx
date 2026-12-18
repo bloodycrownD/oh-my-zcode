@@ -4,7 +4,6 @@ import {
   type ZCodeContextUsageBreakdownItem,
   type ZCodeProvider,
 } from "@zcode/shared";
-import type { SessionMagicContextUsage } from "@zcode/shared/zcode-protocol-v4";
 import {
   Context,
   ContextContentBody,
@@ -16,10 +15,6 @@ import { Progress } from "@/components/ui/progress.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 
-import {
-  hasMagicContextUsage,
-  MagicContextUsageSection,
-} from "@/chat-input-toolbar/MagicContextUsageSection.js";
 import { formatCompactTokenNumber } from "@/lib/tokenNumberFormat.js";
 
 type ContextUsageBreakdownSource = ZCodeContextUsageBreakdownItem["source"];
@@ -181,12 +176,10 @@ export function getRenderableTaskUsage<T extends { used: number; size: number }>
 
 export function ChatContextUsage({
   taskUsage,
-  magicContext,
   selectedProvider: _selectedProvider,
   intl,
   locale,
 }: {
-  magicContext?: SessionMagicContextUsage | null;
   taskUsage: {
     used: number;
     size: number;
@@ -207,8 +200,7 @@ export function ChatContextUsage({
   const contextPanelWidthClass = "!w-80";
   // FORK（D-4）：Coding Plan 额度重置的 badge / 提醒倒计时 / 撒花自动播报
   // （resetUi、opportunityBadge、opportunityReminder 及其 effect）随订阅面整删。
-  // context 面板的通用区（Context windows / Magic Context / cache 命中 / breakdown）
-  // 不受影响，继续由本组件渲染。
+  // context 面板的通用区（Context windows / cache 命中 / breakdown）不受影响，继续由本组件渲染。
   const hasCodingPlanUsageRemaining = false;
   const hasStartPlanBalance = false;
 
@@ -250,8 +242,7 @@ export function ChatContextUsage({
   if (
     (!renderableTaskUsage || !contextUsageLabel) &&
     !hasCodingPlanUsageRemaining &&
-    !hasStartPlanBalance &&
-    !hasMagicContextUsage(magicContext)
+    !hasStartPlanBalance
   ) {
     return null;
   }
@@ -395,17 +386,8 @@ export function ChatContextUsage({
               ) : null}
             </>
           ) : null}
-          {/* D-13：magic-context 预算摘要段由 fork 模块渲染（不依赖 renderableTaskUsage）。 */}
-          <MagicContextUsageSection
-            intl={intl}
-            locale={locale}
-            magicContext={magicContext}
-            separated={Boolean(
-              renderableTaskUsage || hasCodingPlanUsageRemaining || hasStartPlanBalance,
-            )}
-          />
           {/* FORK（D-4）：Coding Plan 剩余额度与 Start Plan 余额面板随订阅面整删；
-              context 面板只保留 Context windows / Magic Context / cache / breakdown 通用区。 */}
+              context 面板只保留 Context windows / cache / breakdown 通用区。 */}
         </ContextContentBody>
       </ContextContent>
     </Context>

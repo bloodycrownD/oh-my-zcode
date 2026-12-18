@@ -19,7 +19,6 @@ import { buildEnvInfoSection, buildGitSystemContextSection } from "./sections/en
 import { buildSkillsSection } from "./sections/skills.js";
 import { buildRequestUserContextSection } from "./sections/request-user-context.js";
 import { buildCurrentDateSection } from "./sections/current-date.js";
-import { resolveMemoryVocabularySurfaces } from "./magic-context-memory-vocabulary.js";
 import { buildMemorySection } from "./sections/memory.js";
 import { buildDesktopContextSection } from "./sections/desktop.js";
 import {
@@ -97,7 +96,6 @@ export class ContextBuilder {
       );
     }
     const isWorkflowActor = workflowActor !== undefined;
-    const memoryVocabulary = resolveMemoryVocabularySurfaces(this.config);
 
     // 1. CLI / product prefix. Keep this as the short leading identity block.
     // 「You are ZCode, an interactive coding agent」对一个
@@ -164,13 +162,9 @@ export class ContextBuilder {
         sections.push(sessionGuidanceSection);
       }
 
-      if (memoryVocabulary.entry) {
-        sections.push(memoryVocabulary.entry);
-      }
-
       // Memory
-      if (memoryVocabulary.memoryRoot) {
-        const memorySection = buildMemorySection(memoryVocabulary.memoryRoot);
+      if (this.config.memoryRoot) {
+        const memorySection = buildMemorySection(this.config.memoryRoot);
         if (memorySection) {
           sections.push(memorySection);
         }
@@ -209,8 +203,8 @@ export class ContextBuilder {
     // 5. Meta user context: workspace instructions/project memory first, date second.
     const requestUserContextSection = buildRequestUserContextSection({
       userInstructions: this.config.userInstructions,
-      memoryIndexContent: memoryVocabulary.memoryIndexContent,
-      memoryRoot: memoryVocabulary.memoryRoot,
+      memoryIndexContent: this.config.memoryIndexContent,
+      memoryRoot: this.config.memoryRoot,
     });
     if (requestUserContextSection) {
       sections.push(requestUserContextSection);

@@ -94,9 +94,7 @@ registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier === "@zcode/contracts" || specifier.startsWith("@zcode/contracts/")) {
       const relative =
-        specifier === "@zcode/contracts"
-          ? "index"
-          : specifier.slice("@zcode/contracts/".length);
+        specifier === "@zcode/contracts" ? "index" : specifier.slice("@zcode/contracts/".length);
       for (const candidate of [
         `${CONTRACTS_SRC_ROOT}${relative}.ts`,
         `${CONTRACTS_SRC_ROOT}${relative}/index.ts`,
@@ -178,7 +176,7 @@ function makeRequest(overrides = {}) {
 
 /**
  * 端口夹具。`runExploreAgent` 可注入，`outputRootDir` 指到临时目录，
- * 绝不碰真实 ~/.omz（RULE.md E2E 隔离约束，同 magic-context 测试的口径）。
+ * 绝不碰真实 ~/.omz（RULE.md E2E 隔离约束，同其他隔离测试的口径）。
  */
 function makePort({ runExploreAgent, agentId = AGENT_ID } = {}) {
   const parents = [];
@@ -289,7 +287,10 @@ test("T-D1c: 模型可见渲染与两个分支的 JSON schema 都带 childSessio
   const asyncLaunched = branches[1];
   // completed 分支：properties 有、required 也有。
   assert.ok(completed.properties.childSessionId, "completed 分支缺 childSessionId 声明");
-  assert.ok(completed.required.includes("childSessionId"), "completed 分支 required 缺 childSessionId");
+  assert.ok(
+    completed.required.includes("childSessionId"),
+    "completed 分支 required 缺 childSessionId",
+  );
   // 异步分支：本次顺带消解的 additionalProperties:false 缺字段不一致。
   assert.ok(asyncLaunched.properties.childSessionId, "async 分支缺 childSessionId 声明");
   assert.ok(
@@ -380,9 +381,9 @@ test("T-S1a: 前台 stopTask 后 registry 终态 killed、失败收口不覆写"
     assert.equal(subagentStoppedEvents.length, 1);
     assert.equal(subagentStoppedEvents[0].payload.status, "stopped");
     assert.equal(
-      harness.parents.some((event) =>
-        event.type === SessionEventType.SubagentStopped &&
-        event.payload.status === "failed",
+      harness.parents.some(
+        (event) =>
+          event.type === SessionEventType.SubagentStopped && event.payload.status === "failed",
       ),
       false,
       "失败收口不得在被停止后改写父事件状态",
@@ -497,7 +498,11 @@ function makeToolContext({ subagentPort, registry }) {
  *    CoreError 直通场景（a 组）等于根因，wrapper 场景（b 组）是 runner 包装文案；
  * 4. error.code 为数值字符串 "1000"（C1 局部常量 AGENT_TOOL_FAILURE_CODE 表面变化锁）。
  */
-function assertResumableFailure(thrown, rootCauseMessage, expectedThrownMessage = rootCauseMessage) {
+function assertResumableFailure(
+  thrown,
+  rootCauseMessage,
+  expectedThrownMessage = rootCauseMessage,
+) {
   assert.ok(isCoreError(thrown), "handler 必须 reject CoreError");
   const failure = thrown.context?.toolHandlerFailure;
   assert.ok(failure, "增强版 CoreError 必须带 toolHandlerFailure");
@@ -517,7 +522,9 @@ function assertResumableFailure(thrown, rootCauseMessage, expectedThrownMessage 
   assert.equal(projected.success, false);
   assert.match(
     projected.modelContent ?? "",
-    new RegExp(`<tool_use_error>[\\s\\S]*use SendMessage with to: '${AGENT_ID}'[\\s\\S]*</tool_use_error>`),
+    new RegExp(
+      `<tool_use_error>[\\s\\S]*use SendMessage with to: '${AGENT_ID}'[\\s\\S]*</tool_use_error>`,
+    ),
     "modelContent 的 <tool_use_error> 信封必须含续跑指引句",
   );
   assert.equal(projected.error?.message, rootCauseMessage);
@@ -610,14 +617,18 @@ test("T-RV1b: 前台失败（reject 非 CoreError，runner wrapper 分支）", a
 
 test("T-RV1d: 带 agentId 但 registry 不在册 → 原样 rethrow 不吞不增强", async () => {
   // setup 窗口取消的 task 已被 registry.remove（不在册），不能发空头指引。
-  const injected = createCoreError(CoreErrorType.ToolExecutionFailed, "setup cancelled mid-launch", {
-    context: {
-      code: AgentErrorCode.CHILD_RUNTIME_FAILED,
-      agentId: "agent_never_registered",
-      agentType: "general-purpose",
+  const injected = createCoreError(
+    CoreErrorType.ToolExecutionFailed,
+    "setup cancelled mid-launch",
+    {
+      context: {
+        code: AgentErrorCode.CHILD_RUNTIME_FAILED,
+        agentId: "agent_never_registered",
+        agentType: "general-purpose",
+      },
+      recoverable: true,
     },
-    recoverable: true,
-  });
+  );
   const harness = makePort();
   try {
     const thrown = await agentToolEntry

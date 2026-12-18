@@ -9,8 +9,7 @@ export * from "./agent/index.js";
 export * from "./context/index.js";
 
 // Memory paths
-// FORK（用户裁定 2026-10-11）：magic-context 段中文孪生（bootstrap）需要同一份
-// 中文判定；与 identity/desktop 段的语言判定同源，不另造第二把尺子。
+// 中文判定与 identity/desktop 段的语言判定同源，不另造第二把尺子。
 export { isChinesePromptLanguage } from "./context/prompt-copy-zh-cn.js";
 
 export { resolveProjectMemoryRoot } from "./memory/project-root.js";
@@ -168,33 +167,7 @@ export type {
   WorkspaceRewindResult,
   RuntimeFactory,
 } from "./runtime.js";
-// Step 19b：turn-loop 的 magic-context 插入端口。bootstrap 是唯一的构造方
-// （且只在 `features.magicContext` 打开时构造）；core 这侧只判空。
-export type {
-  MagicContextTurnOutcome,
-  MagicContextTurnTransform,
-  MagicContextTurnTransformInput,
-  MagicContextTurnTransformResult,
-  MagicContextWireDebugSnapshot,
-  MagicContextWireEntryDebug,
-} from "./runtime/helpers/magic-context-turn-transform.js";
-export {
-  MAGIC_CONTEXT_WIRE_DEBUG_ENV,
-  buildMagicContextWireDebugSnapshot,
-  isMagicContextWireDebugEnabled,
-  runMagicContextTurnTransform,
-} from "./runtime/helpers/magic-context-turn-transform.js";
-// Step 13：`## Magic Context` agent 提示词段的装配端口。与上一条同构——bootstrap 是唯一
-// 构造方（且只在 `features.magicContext` 打开时构造），core 这侧只判空并把成品字节放进
-// section 栈；段在场即原生 `# Memory` 段退场（互斥裁定见 context/sections/magic-context.ts）。
-export type {
-  MagicContextPromptSectionInput,
-  MagicContextPromptSectionResolver,
-} from "./runtime/helpers/magic-context-prompt-section.js";
-export { resolveMagicContextPromptSection } from "./runtime/helpers/magic-context-prompt-section.js";
-// D-6 的旁路原语（Step 24 接线）：historian 的 sidecar model request 走**同一条**
-// 流消费路径，所以「provider 到底提交了哪个 content block」由这一份原语判定，
-// 而不是在 historian 侧再写一份。本文件是它被留下的理由，**不许**跟着压缩移除一起删。
+// 通用旁路模型请求原语：沿同一条流消费路径判定 provider 提交的 content block。
 export { runSidecarModelRequest } from "./runtime/methods/sidecar-model-request.js";
 export type {
   RuntimeAttachmentEntry,

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * T-A1（magic-context-tool-media-roundtrip Step 6）——tool result 媒体块的 provider 投影契约。
+ * T-A1（tool result 媒体块往返投影 Step 6）——tool result 媒体块的 provider 投影契约。
  *
  * ============================================================================
  * 这一步锁死的既有形态（adapters 源码不改，纯回归）
@@ -12,7 +12,7 @@
  *   - inputFormat.supportsImage === false：图片换成 "Media omitted from provider request" 占位文本；
  *   - video：AI SDK tool result 没有 video 变体，anthropic 下同样强制 textify + 后置 user。
  *
- * 上游的 magic-context 往返投影改动后，带媒体的 tool 结果会活着到达这一层；
+ * 上游的往返投影改动后，带媒体的 tool 结果会活着到达这一层；
  * 这些断言保证到达之后的行为与今天逐字节一致。
  *
  * 运行：`node --test scripts/test-tool-result-media-projection.mjs`

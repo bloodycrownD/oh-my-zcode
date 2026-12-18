@@ -1,7 +1,5 @@
 type ProviderFetch = typeof globalThis.fetch;
 
-import { restoreMagicContextMessageBoundaries } from "./magic-context-message-boundaries.js";
-
 const SSE_FRAME_SEPARATOR_PATTERN = /\r\n\r\n|\n\n|\r\r/;
 
 export function createAnthropicCompatFetch(baseFetch: ProviderFetch): ProviderFetch {
@@ -18,8 +16,7 @@ function applyAnthropicRequestBodyCompatibility(
 
   const body = safeParseRecord(init.body);
   if (!body) return init;
-  const restoredMagicContextBody = restoreMagicContextMessageBoundaries(body);
-  const restoredSystemBody = restoreMidConversationSystemStringContent(restoredMagicContextBody);
+  const restoredSystemBody = restoreMidConversationSystemStringContent(body);
   if (restoredSystemBody === body) return init;
 
   return {

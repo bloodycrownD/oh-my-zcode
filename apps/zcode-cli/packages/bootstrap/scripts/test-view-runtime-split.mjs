@@ -273,10 +273,6 @@ const EXPECTED_REQUIRE_RUNTIME = [
   "applyFileRewind",
   "cancelBackgroundWork",
   "createSession",
-  "ctxExpand",
-  "ctxRecomp",
-  "ctxReduce",
-  "ctxStatus",
   "deleteQueueItem",
   "deleteSession",
   "editQueueItem",
@@ -324,7 +320,6 @@ test("B2: 需要 record 的普通命令一律 require-runtime（不误升级成�
     "pauseGoal",
     "deleteQueueItem",
     "deleteSession",
-    "ctxStatus",
     "respondWorkspaceHookReview",
     "amendWorkflowRunSettings",
   ]) {
@@ -1239,10 +1234,6 @@ test("J3: 没有 provider / 旧快照缺键时一律按 live（schema 默认是�
     sendQueuedNow: { allowed: true },
     pauseGoal: { allowed: true },
     resumeGoal: { allowed: true },
-    ctxStatus: { allowed: true },
-    ctxReduce: { allowed: true },
-    ctxExpand: { allowed: true },
-    ctxRecomp: { allowed: true },
   });
   assert.equal(
     parsed.sessionRuntime,

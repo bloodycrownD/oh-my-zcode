@@ -13,15 +13,12 @@ import type {
   IntegratedTerminalShellOption,
   IntegratedTerminalShellSelection,
   Locale,
-
   ZCodeInteractionBehavior,
 } from "@zcode/shared";
 import {
-
   TID_SETTINGS_BACK_BUTTON,
   TID_SETTINGS_PAGE,
   TID_SETTINGS_SECTION_NAV,
-
   testId,
 } from "@zcode/shared";
 import { Button } from "@/components/ui/button.js";
@@ -39,7 +36,6 @@ import {
   consumePendingSettingsPluginScopeKey,
   consumePendingSettingsPluginTab,
   consumePendingSettingsModelProviderTarget,
-
   resolveSettingsSection,
   shouldFallbackSettingsUsageTabToApp,
   writeLastSettingsSectionPreference,
@@ -54,9 +50,6 @@ import { AutomationsSection } from "@/settings/AutomationsSection.js";
 import { PluginsSection } from "@/settings/PluginsSection.js";
 import { HooksSection } from "@/settings/HooksSection.js";
 import { WorkspaceFileSearchSection } from "@/settings/WorkspaceFileSearchSection.js";
-import { MemoryManagementSection } from "@/settings/MemoryManagementSection.js";
-import { MagicContextSettingsSection } from "@/settings/MagicContextSettingsSection.js";
-import { useRetireLegacyMemorySwitch } from "@/settings/useRetireLegacyMemorySwitch.js";
 import { BrowserSettingsSection } from "@/settings/BrowserSettingsSection.js";
 import { ComputerUseSection } from "@/settings/ComputerUseSection.js";
 import { ShortcutSettingsSection } from "@/settings/ShortcutSettingsSection.js";
@@ -105,8 +98,6 @@ function runSettingsActionAsync<T>(options: {
 }): Promise<T> {
   return options.operation();
 }
-
-
 
 function SettingsSidebarButton({
   icon: Icon,
@@ -158,9 +149,6 @@ export function SettingsPage({
   onCreateTask,
 
   allowOpenWorkspace = true,
-
-
-
 }: {
   isDesktop?: boolean;
   isWindowsDesktop?: boolean;
@@ -225,7 +213,7 @@ export function SettingsPage({
   const setNotificationEnabled = useZCodeStore((state) => state.setNotificationEnabled);
   const notificationSoundEnabled = useZCodeStore((state) => state.notificationSoundEnabled);
   const setNotificationSoundEnabled = useZCodeStore((state) => state.setNotificationSoundEnabled);
-// FORK（D-4）：Coding Plan 使用统计（账号来源、权益、团队商品、tab 切换、
+  // FORK（D-4）：Coding Plan 使用统计（账号来源、权益、团队商品、tab 切换、
   // 购买入口）随订阅面整删。usage 分区只剩 App Usage（本地 agent 数据库统计）。
   const usageActiveTab = "app" as const;
   const checkingUsageCodingPlanTab = false;
@@ -532,11 +520,6 @@ export function SettingsPage({
     },
     [updateSharedSettings],
   );
-  useRetireLegacyMemorySwitch({
-    activeSection,
-    memoryEnabled: sharedSettings?.memoryEnabled,
-    updateSharedSettings,
-  });
   const handleHttpProxyChange = useCallback(
     async (proxy: string) => {
       const normalizedProxy = proxy.trim();
@@ -1241,23 +1224,6 @@ export function SettingsPage({
                               onConsumePendingModelProviderTarget={() =>
                                 setPendingModelProviderTarget(undefined)
                               }
-                            />
-                          </ServiceProvider>
-                        ) : activeSection === "memory" ? (
-                          <ServiceProvider services={localHostServices}>
-                            {/* 项目记忆管理面板始终使用本地 Host 的 CLI 记忆库，
-                                避免远程 workspace 误读远端数据（占位文案里已注明）。 */}
-                            <MemoryManagementSection
-                              workspacePath={activeWorkspacePath ?? captionWorkspacePath}
-                            />
-                          </ServiceProvider>
-                        ) : activeSection === "context" ? (
-                          <ServiceProvider services={localHostServices}>
-                            {/* magicContext 是用户级参数域：写盘固定落在
-                                ~/.omz/cli/config.json，workspace 只用于定位本机控制面
-                                （读/写都走同一条 read-only lane）。 */}
-                            <MagicContextSettingsSection
-                              workspacePath={activeWorkspacePath ?? captionWorkspacePath}
                             />
                           </ServiceProvider>
                         ) : activeSection === "plugin" ? (

@@ -10,7 +10,6 @@ import {
 } from "../context/index.js";
 import { buildCliPrefixSection } from "../context/sections/cli-prefix.js";
 import { buildCurrentDateSection } from "../context/sections/current-date.js";
-import { buildMagicContextSectionEntry } from "../context/sections/magic-context.js";
 import { buildRequestUserContextSection } from "../context/sections/request-user-context.js";
 import { buildSkillsSection } from "../context/sections/skills.js";
 import { estimateTokens } from "../context/utils.js";
@@ -24,13 +23,6 @@ export interface SubagentContextBuilderConfig {
   skillMetadataBudget?: number;
   skills?: ContextBuilderConfig["skills"];
   userInstructions?: ContextBuilderConfig["userInstructions"];
-  /**
-   * Step 13：已装配好的 `## Magic Context` 段（子智能体档：只保留 §N§ + ctx_reduce
-   * 机制）。子代理同样注册 ctx 工具，因此同样需要知道「盖过章的东西去了哪、没有 tool
-   * result 就不能编」这两条；上游用 `buildMagicContextSection` 的 subagentMode 分支
-   * 产出这段。装配权在 bootstrap，见 `runtime/helpers/magic-context-prompt-section.ts`。
-   */
-  magicContextSection?: string;
 }
 
 const EPHEMERAL_CACHE_CONTROL = { type: "ephemeral" as const };
@@ -152,13 +144,6 @@ function buildSubagentContextSections(config: SubagentContextBuilderConfig): Con
     }),
   );
 
-  // Step 13：magic-context 子智能体档段。放在 request-user-context 之前——它是 agent
-  // 行为契约（怎么对待桌面上的 §N§ 与工具结果），不该被「以下是工作区说明」隔开。
-  const magicContextEntry = buildMagicContextSectionEntry(config.magicContextSection);
-  if (magicContextEntry) {
-    sections.push(magicContextEntry);
-  }
-
   const requestUserContextSection = buildRequestUserContextSection({
     userInstructions: config.userInstructions,
   });
@@ -191,9 +176,8 @@ function orderSubagentSections(sections: ContextSection[]): ContextSection[] {
 
 /**
  * FORK (upstream-v3.15.1-backport): 上游合并 system 段用 `join("")`，依赖各段自带边界
- * 换行；fork 新增的 `## Magic Context` 段以 heading 起头（无前导换行），而它前面的
- * Subagent Environment 段以 `</env>`/model 行收尾（无尾随换行），合并后出现
- * `</env>## Magic Context` 粘连。这里按「段尾已有 / 无换行」两种情况归一相邻段边界：
+ * 换行；以 heading 起头的段（无前导换行）紧跟在无尾随换行的段之后会粘连。这里按
+ * 「段尾已有 / 无换行」两种情况归一相邻段边界：
  * 前段尾或后段首自带换行时原样相接，两侧都不自带时补一个 "\n"；Notes/Environment 的
  * 自带 "\n\n" 前导等既有字节不受影响（该函数对单段组是零操作）。
  */

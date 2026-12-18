@@ -1,5 +1,5 @@
 /**
- * T-O1（magic-context-memory-management Step 9）：onboarding 停写 `memoryEnabled` 的三断言回归。
+ * T-O1（旧原生记忆入口退场 Step 9）：onboarding 停写 `memoryEnabled` 的三断言回归。
  *
  * 收口面（spec 变更点 12）：
  *   1. 保存路径 settings 侧不写——`OccupationOnboarding.tsx` 的 update() / appendRecord 调用

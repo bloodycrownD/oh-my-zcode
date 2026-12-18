@@ -87,7 +87,6 @@ import {
 } from "@/v4/ConversationComposer.js";
 import type { ConversationDropTargetController } from "@/v4/composer/conversationDropTarget.js";
 import { shouldIgnoreEscapeForStopGeneration } from "@/v4/composer/escapeStop.js";
-import { dispatchCtxCommand } from "@/v4/ctxCommandDispatch.js";
 import { ConversationDraftEmptyState } from "@/v4/ConversationDraftEmptyState.js";
 import { ConversationDraftSuggestedPromptsContainer } from "@/v4/ConversationDraftSuggestedPromptsContainer.js";
 import { ConversationHeader, type PaneWorkspaceBadge } from "@/v4/ConversationHeader.js";
@@ -1893,8 +1892,6 @@ export function SessionPane({
         case "unsupportedGoal":
           logger.warn(`[v4-pane] 暂不支持 /goal ${command.action}`);
           return true;
-        // `/ctx-*` 不在这里：它在 dispatchSendTextAfterConfig 的模型就绪门之前就被
-        // dispatchCtxCommand 消费了；落到这里说明调用方绕过了那条路径，按未知命令丢弃。
         default:
           return false;
       }
@@ -1955,16 +1952,6 @@ export function SessionPane({
         handleDraftSwitchMode("plan");
         if (submission) submission = { ...submission, planEnabled: true };
         if (!slashCommand.task) return "sent" as const;
-      }
-
-      // `/ctx-*` 的提前拦截与 ACK 呈现见 ctxCommandDispatch（含「需要会话」提示）。
-      if (slashCommand?.kind === "ctxCommand") {
-        return await dispatchCtxCommand({
-          command: slashCommand,
-          sessionId,
-          intl,
-          dispatch: dispatchCommand,
-        });
       }
 
       if (!(await ensureDraftModelReadyForSend())) {

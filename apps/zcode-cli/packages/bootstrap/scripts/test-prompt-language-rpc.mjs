@@ -30,8 +30,7 @@
  *
  * 依赖已构建的 dist：`pnpm --dir apps/zcode-cli --filter "@zcode/bootstrap..." build`
  * （带 `...` 一并构建依赖，含 @zcode/adapters 与 E 组静态导入的 @zcode/provider；
- * @zcode/shared 另有 dist 兜底见下方 resolve 钩子——与
- * test-magic-context-config-rpc.mjs 同一范式）。
+ * `@zcode/shared` 另有 dist 兜底见下方 resolve 钩子）。
  */
 
 import assert from "node:assert/strict";

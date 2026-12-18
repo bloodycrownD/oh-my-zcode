@@ -27,7 +27,7 @@ import {
   TID_V4_FORK,
   TID_V4_ROW,
   TID_V4_ROW_ATTACHMENTS,
-  stripMagicContextTagNotation,
+  stripLegacySectionTagNotation,
   testId,
 } from "@zcode/shared";
 import type {
@@ -1481,7 +1481,7 @@ export const ConversationAssistantTextActions = memo(function ConversationAssist
       <CopyRowAction
         // 复制入口是 assistant 文本专用（ConversationTurnGroup 传入整轮合并文本），
         // 在这里统一剥掉 §N§ 自标注；用户消息行的复制不走本组件。
-        text={stripMagicContextTagNotation(text)}
+        text={stripLegacySectionTagNotation(text)}
         rowId={rowId}
         label={copyLabel}
         tooltip={resolveTooltip(copyLabel)}
@@ -1584,7 +1584,7 @@ const AssistantTextRowView = memo(function AssistantTextRowView({
     () =>
       // 历史库里已有 9,522 条 assistant 正文以模型自写的 §N§ 开头（不回刷历史库），
       // 展示前统一剥掉；projectAssistantCodeComments 只负责代码注释投影，剥离在外层。
-      stripMagicContextTagNotation(
+      stripLegacySectionTagNotation(
         projectsCodeComments
           ? projectAssistantCodeComments(row.text, { streaming }).visibleText
           : row.text,
@@ -1652,7 +1652,7 @@ const AssistantTextRowView = memo(function AssistantTextRowView({
           rowId={row.rowId}
           entityId={row.entityId}
           // 复制内容同样剥掉模型自写的 §N§ 前缀（copyText 是整轮合并文本）。
-          text={stripMagicContextTagNotation(copyText ?? row.text)}
+          text={stripLegacySectionTagNotation(copyText ?? row.text)}
           createdAt={row.createdAt}
           feedback={readAssistantFeedback(row)}
           sessionId={context.sessionId}

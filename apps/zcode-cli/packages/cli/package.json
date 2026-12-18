@@ -12,7 +12,6 @@
   "type": "module",
   "main": "./dist/zcode.cjs",
   "scripts": {
-    "test:ctx-commands": "node --import tsx scripts/test-ctx-commands.mjs",
     "test:provider-runtime-env": "node --import tsx --test test/provider-runtime-env.test.ts",
     "test:run-ui-locale": "node --import tsx --test test/runUiLocale.test.ts",
     "build": "node scripts/build.mjs",
@@ -33,7 +32,6 @@
     "@zcode/core": "workspace:*",
     "@zcode/dynamic-workflow-runtime": "workspace:*",
     "@zcode/i18n": "workspace:*",
-    "@zcode/magic-context": "workspace:*",
     "@zcode/provider-node": "workspace:*",
     "@zcode/shared": "workspace:*",
     "@zcode/shared-types": "workspace:*",

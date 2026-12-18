@@ -17,18 +17,13 @@ import { collectRuntimeModuleClosureEntries } from "./runtime-dependency-closure
 
 export const AGENT_BUNDLE_SOURCE_RELATIVE = "apps/zcode-cli/packages/cli/dist/zcode.cjs";
 
-// zcode.cjs 是 CJS bundle，但有一批依赖被 esbuild 外置（见 cli/scripts/build.mjs 的
-// resolveBuildExternal()：@zcode/magic-context 因模块级 top-level await 与
-// import.meta.url 无法内联 CJS）。产物里它们是 `require("@zcode/magic-context")`，
-// 只能靠 Node 的目录向上查找从 zcode.cjs 旁解析——也就是 glm/node_modules。
+// zcode.cjs 是 CJS bundle，有一批依赖由 esbuild 外置（见 cli/scripts/build.mjs 的
+// resolveBuildExternal()）。目前没有必须在 app-server 启动路径立即加载的 external：
+// @zcode/tui 只有交互 TUI 命令路径才加载，桌面 app-server 永远不经过；
+// playwright-core / koffi 是 browser-use/headless 懒加载，不在启动路径。
 // 这里登记 **app-server 启动路径会立即加载** 的 external：
-// - @zcode/magic-context：存储/上下文 chokepoint，`app-server --stdio --prepare-storage`
-//   一启动就 require（Host 的存储准备 Worker 因此崩过整包启动，见
-//   docs/specs/desktop-agent-bundle-externals.md）；
-// - @zcode/tui：只有交互 TUI 命令路径才加载，桌面 app-server 永远不经过；
-// - playwright-core / koffi：browser-use/headless 懒加载，不在启动路径。
-// 依赖闭包（zod、ai-tokenizer 等）由暂存逻辑按生产依赖递归展开，无需在这里列全。
-export const AGENT_BUNDLE_RUNTIME_EXTERNAL_MODULES = ["@zcode/magic-context"];
+// 依赖闭包（zod 等）由暂存逻辑按生产依赖递归展开，无需在这里列全。
+export const AGENT_BUNDLE_RUNTIME_EXTERNAL_MODULES = [];
 
 const STAGED_PACKAGE_EXCLUDE_NAMES = new Set(["node_modules", ".turbo"]);
 const stagedPackageFileExcludes = [/\.tsbuildinfo$/, /\.map$/];
@@ -56,7 +51,7 @@ function shouldCopyStagedPackageEntry(sourcePath) {
  * 按生产依赖闭包把 external 依赖平铺进 glm/node_modules/。
  *
  * pnpm 布局下依赖真实文件分散在 .pnpm store 与 workspace 目录里，直接拷贝
- * node_modules/@zcode/magic-context 这类链接只能得到符号链接；这里对闭包里每个包
+ * node_modules/@zcode/tui 这类链接只能得到符号链接；这里对闭包里每个包
  * realpath 后拷贝真实内容（deref），并剔除包内自己的 node_modules/.turbo 等
  * 非运行时目录——闭包成员已全部平铺在 glm/node_modules 根上，包内链接不需要复制。
  */
@@ -64,10 +59,7 @@ function stageRuntimeExternalModules({ repoRoot, stagedRuntimeModulesDir, log })
   if (AGENT_BUNDLE_RUNTIME_EXTERNAL_MODULES.length === 0) return [];
 
   const cliPackageRoot = resolve(repoRoot, "apps", "zcode-cli", "packages", "cli");
-  const lookupRoots = [
-    cliPackageRoot,
-    resolve(repoRoot, "apps", "zcode-cli"),
-  ];
+  const lookupRoots = [cliPackageRoot, resolve(repoRoot, "apps", "zcode-cli")];
   const closureEntries = collectRuntimeModuleClosureEntries(
     AGENT_BUNDLE_RUNTIME_EXTERNAL_MODULES,
     lookupRoots,

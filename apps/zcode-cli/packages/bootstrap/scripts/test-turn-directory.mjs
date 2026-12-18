@@ -31,10 +31,9 @@
  *     的形态：origin 家族全集、乱序窗口、同一 turn 多条 steer query、**无 header 兜底**。
  *
  * 运行方式：`npx tsx --test scripts/test-turn-directory.mjs`（**必须**走 tsx，而不是
- * 同目录 `test:magic-context-*` 那套 `node --test` + dist 重定向）。原因是 publisher 的
- * 传递依赖链会摸到 `@zcode/model-option-map`——它和 `@zcode/shared` 一样，`exports`
- * 直接指向 `src/*.ts`，没有 dist 可重定向，裸 node 加载不了。tsx 直接吃源码，顺带
- * 免掉「先 build bootstrap 再跑测试」这道前置。
+ * 裸 node）。原因是 publisher 的传递依赖链会摸到 `@zcode/model-option-map`——它和
+ * `@zcode/shared` 一样，`exports` 直接指向 `src/*.ts`，没有 dist 可重定向，裸 node
+ * 加载不了。tsx 直接吃源码，顺带免掉「先 build bootstrap 再跑测试」这道前置。
  */
 
 import assert from "node:assert/strict";
@@ -527,7 +526,13 @@ test("H2: 全新会话（零行）同样返回合法空目录", () => {
 // ── I: schema 数值约束边界（D-1）────────────────────────────────────────────
 
 test("I1: 负数 atSeq / queryRowId 被 schema 拒绝", () => {
-  const baseEntry = { turnId: "t", queryRowId: 1, queryPreview: "", assistantPreview: "", assistantPreviewKind: "text" };
+  const baseEntry = {
+    turnId: "t",
+    queryRowId: 1,
+    queryPreview: "",
+    assistantPreview: "",
+    assistantPreviewKind: "text",
+  };
   assert.equal(turnDirectoryEntrySchema.safeParse({ ...baseEntry, queryRowId: -1 }).success, false);
   const baseResult = {
     entries: [],
@@ -537,16 +542,37 @@ test("I1: 负数 atSeq / queryRowId 被 schema 拒绝", () => {
     atLogEpoch: "e",
     hasMore: false,
   };
-  assert.equal(v4ConversationTurnDirectoryResultSchema.safeParse({ ...baseResult, atSeq: -1 }).success, false);
+  assert.equal(
+    v4ConversationTurnDirectoryResultSchema.safeParse({ ...baseResult, atSeq: -1 }).success,
+    false,
+  );
 });
 
 test("I2: limit 超 max 被 params schema 拒绝", () => {
   const base = { sessionId: "s" };
   const overMax = PROTOCOL_V4_LIMITS.turnDirectoryMaxEntries + 1;
-  assert.equal(v4ConversationTurnDirectoryParamsSchema.safeParse({ ...base, limit: overMax }).success, false);
-  assert.equal(v4ConversationTurnDirectoryParamsSchema.safeParse({ ...base, limit: 0 }).success, false);
-  assert.equal(v4ConversationTurnDirectoryParamsSchema.safeParse({ ...base, limit: -1 }).success, false);
+  assert.equal(
+    v4ConversationTurnDirectoryParamsSchema.safeParse({ ...base, limit: overMax }).success,
+    false,
+  );
+  assert.equal(
+    v4ConversationTurnDirectoryParamsSchema.safeParse({ ...base, limit: 0 }).success,
+    false,
+  );
+  assert.equal(
+    v4ConversationTurnDirectoryParamsSchema.safeParse({ ...base, limit: -1 }).success,
+    false,
+  );
   // 边界值：恰好等于 max 与 1 都合法。
-  assert.equal(v4ConversationTurnDirectoryParamsSchema.safeParse({ ...base, limit: PROTOCOL_V4_LIMITS.turnDirectoryMaxEntries }).success, true);
-  assert.equal(v4ConversationTurnDirectoryParamsSchema.safeParse({ ...base, limit: 1 }).success, true);
+  assert.equal(
+    v4ConversationTurnDirectoryParamsSchema.safeParse({
+      ...base,
+      limit: PROTOCOL_V4_LIMITS.turnDirectoryMaxEntries,
+    }).success,
+    true,
+  );
+  assert.equal(
+    v4ConversationTurnDirectoryParamsSchema.safeParse({ ...base, limit: 1 }).success,
+    true,
+  );
 });

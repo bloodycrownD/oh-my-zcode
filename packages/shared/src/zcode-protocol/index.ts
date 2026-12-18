@@ -2072,14 +2072,12 @@ export type ZCodeWorkspaceUpdateInteractionPreferencesResult = z.infer<
   typeof zcodeWorkspaceUpdateInteractionPreferencesResultSchema
 >;
 
-export * from "./magic-context.js";
-
 /**
  * FORK（prompt-language-option）：模型语言（agent 系统提示词语言）。
  *
- * 与 magicContext 的关键差异：这是**单个标量**（"auto" | "zh-CN" | "en-US"），
- * 不是参数域，因此没有「整域替换 → UI 必须先读再合并」的强约束；read 仍然保留，
- * 因为设置页需要读回 effective 值（尤其是「缺省 = auto」这一态在文件里可能不存在）。
+ * 这是**单个标量**（"auto" | "zh-CN" | "en-US"），没有「整域替换 → UI 必须先读再合并」
+ * 的强约束；read 仍然保留，因为设置页需要读回 effective 值（尤其是「缺省 = auto」
+ * 这一态在文件里可能不存在）。
  */
 export const zcodePromptLanguageSchema = z.enum(["auto", "zh-CN", "en-US"]);
 export type ZCodePromptLanguage = z.infer<typeof zcodePromptLanguageSchema>;
@@ -3378,20 +3376,6 @@ export const zcodeProtocolMethods = {
   workspaceReadPresentation: "workspace/readPresentation",
   workspaceHookTrustGrant: "workspace/hooks/trustGrant",
   workspaceUpdateInteractionPreferences: "workspace/updateInteractionPreferences",
-  // FORK（S23 / D-12）：magic-context 参数域。与 interaction-preferences 的关键
-  // 差异是**写盘 + 内存双写**——后者只改进程内 registry，改完即失、不落盘、无推送。
-  workspaceUpdateMagicContextConfig: "workspace/updateMagicContextConfig",
-  // FORK（Step 29 / D-12）：update 的配对读方法。设置分区渲染表单初值必须先读
-  // effective 域——update 是整域覆盖，UI 不先读就会在首次保存时抹掉其余字段。
-  workspaceReadMagicContextConfig: "workspace/readMagicContextConfig",
-  // FORK（magic-context-memory-management / 变更点 5）：设置页「记忆」分区的
-  // magic-context 项目记忆管理面（list 结构化条目+计数 / archive 批量软删+reason）。
-  // 四处手工对齐（schema 导出/方法名/CLI case/services 方法）——schema 对在本文件
-  // `zcodeWorkspace{List,Archive}MagicContextMemories*`；CLI dispatch = Step 6，
-  // services 方法 = Step 5。降级：旧 CLI -32601 → list 由 services 合成
-  // supported:false 零值 / archive 抛可读错误。additive，旧 Host 不受影响。
-  workspaceListMagicContextMemories: "workspace/listMagicContextMemories",
-  workspaceArchiveMagicContextMemories: "workspace/archiveMagicContextMemories",
   // FORK（prompt-language-option）：模型语言（agent 提示词语言）读写。
   // 写盘 + ConfigPort 双写 + 运行中 session 热更新（下一轮生效）。
   // 旧 CLI method-not-found → host 侧降级（read 返回 supported:false）。

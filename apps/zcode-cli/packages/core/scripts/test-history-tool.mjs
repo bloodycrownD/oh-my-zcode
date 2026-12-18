@@ -35,7 +35,6 @@ const { builtInTools, registerBuiltInTools } = await import("../src/tool/handler
 const { READ_ONLY_TOOLS } = await import("../src/tool/scheduler.js");
 const { EXPLORE_AGENT_ALLOWED_TOOLS, EXPLORE_AGENT_EMBEDDED_SEARCH_ALLOWED_TOOLS } =
   await import("../src/subagent/explore-tools.js");
-const { ACTIVE_TOOL_IDS } = await import("@zcode/magic-context");
 const { workflowActorToolPolicy } = await import(
   new URL("../../bootstrap/src/app/workflow-actor-tools.ts", import.meta.url).href
 );
@@ -1725,21 +1724,11 @@ test("T-H12 注册与元数据：builtInTools、ToolEntry 字段与 registerBuil
   assert.ok(defaults.includes(HISTORY_TOOL_NAME));
   assert.ok(defaults.includes("Glob"));
   assert.ok(defaults.includes("Grep"));
-  assert.ok(!defaults.includes("ctx_reduce"));
 
   const embedded = registerWith({ embeddedSearchEnabled: true });
   assert.ok(embedded.includes(HISTORY_TOOL_NAME));
   assert.ok(!embedded.includes("Glob"));
   assert.ok(!embedded.includes("Grep"));
-
-  const withCtx = registerWith({ includeMagicContextTools: true });
-  assert.ok(withCtx.includes(HISTORY_TOOL_NAME));
-  assert.deepEqual(withCtx.filter((name) => name.startsWith("ctx_")).sort(), [
-    "ctx_expand",
-    "ctx_memory",
-    "ctx_reduce",
-    "ctx_search",
-  ]);
 
   assert.deepEqual(HistoryListParamSchema.parse({}), { path: "/", limit: 100, offset: 0 });
   assert.deepEqual(HistoryReadParamSchema.parse({ path: "/x" }), {
@@ -1773,7 +1762,6 @@ test("T-H13 安全边界：READ_ONLY_TOOLS、workflow actor 禁用名单与未�
   assert.ok(READ_ONLY_TOOLS.has(HISTORY_TOOL_NAME));
   const disallowed = workflowActorToolPolicy().toolDisallowlist;
   assert.ok(disallowed.includes(HISTORY_TOOL_NAME));
-  assert.deepEqual([...ACTIVE_TOOL_IDS], ["ctx_reduce", "ctx_expand", "ctx_memory", "ctx_search"]);
   assert.deepEqual(
     [...EXPLORE_AGENT_ALLOWED_TOOLS],
     ["Bash", "Glob", "Grep", "Read", "WebFetch", "WebSearch", "TodoWrite"],

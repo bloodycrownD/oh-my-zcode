@@ -16,12 +16,8 @@ import { getSessionShellSelectionFromConfig } from "../methods/session-shell-env
 import { createRuntimeSessionModePort } from "../session-mode-port.js";
 import { shouldSuppressSealedSubagentBashNotification } from "../../runtime-task/notification-policy.js";
 import {
-  resolveMagicContextPromptSurfaceOptions,
-  resolveMagicContextToolsIncluded,
-  resolveRuntimeDisallowedToolsWithMagicContext,
-} from "./magic-context-tool-surface.js";
-import {
   resolveBuiltInToolAllowlist,
+  resolveRuntimeDisallowedTools,
   resolveRuntimeDynamicWorkflowToolsIncluded,
 } from "./tool-allowlist.js";
 import { isStaleBranchRuntimeTaskEvent } from "../methods/runtime-command-generation.js";
@@ -78,15 +74,10 @@ function registerRuntimeBuiltInTools(runtime: AgentRuntimeInternal, deps: AgentR
     // node_repl/browser-use 由 ZCode 官方 browser-use 插件启停推导出的 runtimeFeatures 控制。
     includeNodeRepl: nodeReplEnabled,
     includeBrowserUse: browserUseEnabled,
-    // magic-context 上下文回收面与记忆面：门是 `features.magicContext`（step 28 起默认 true）。
-    includeMagicContextTools: resolveMagicContextToolsIncluded(runtime.config),
     embeddedSearchEnabled: resolveRuntimeEmbeddedSearchEnabled(runtime),
     agentProfiles: runtime.config.subagents?.profiles,
     allowedTools: resolveBuiltInToolAllowlist(runtime.config),
-    // workflow_child 的结构性禁用（含 ctx_* 四个工具）在 helper 里与 turn 级名单合并。
-    disallowedTools: resolveRuntimeDisallowedToolsWithMagicContext(runtime.config),
-    // FORK（Step 14）：prompt-surface 分档描述，与 embedded-search 分支刷新同源。
-    ...resolveMagicContextPromptSurfaceOptions(runtime),
+    disallowedTools: resolveRuntimeDisallowedTools(runtime.config),
   });
 }
 

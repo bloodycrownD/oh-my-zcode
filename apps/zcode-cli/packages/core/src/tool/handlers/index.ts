@@ -57,12 +57,6 @@ import { resolveWorkflowQuestionToolEntry } from "./resolve-workflow-question.js
 import { taskOutputToolEntry } from "./task-output.js";
 import { taskStopToolEntry } from "./task-stop.js";
 import { historyToolEntry } from "./history.js";
-import {
-  applyMagicContextToolDescription,
-  isMagicContextToolEnabled,
-  magicContextToolEntries,
-} from "./ctx-tools.js";
-import type { MagicContextToolRegistrationOptions } from "./ctx-tools.js";
 import { amendWorkflowToolEntry } from "./amend-workflow.js";
 import { createWorkflowToolEntry } from "./create-workflow.js";
 import { saveWorkflowToolEntry } from "./save-workflow.js";
@@ -108,8 +102,6 @@ export const builtInTools: ToolEntry[] = [
   taskOutputToolEntry,
   taskStopToolEntry,
   historyToolEntry,
-  // FORK：上下文回收面与记忆面的四个工具（注册门与描述换档见 ctx-tools.ts）。
-  ...magicContextToolEntries,
   agentToolEntry,
   taskToolEntry,
   skillToolEntry,
@@ -161,7 +153,7 @@ const DYNAMIC_WORKFLOW_TOOL_NAMES: ReadonlySet<string> = new Set([
   RESOLVE_WORKFLOW_QUESTION_TOOL_NAME,
 ]);
 
-interface RegisterBuiltInToolsOptions extends MagicContextToolRegistrationOptions {
+interface RegisterBuiltInToolsOptions {
   bashTimeoutPolicy?: BashTimeoutPolicy;
   includeSkill?: boolean;
   includeAgent?: boolean;
@@ -186,8 +178,6 @@ interface RegisterBuiltInToolsOptions extends MagicContextToolRegistrationOption
   includeDynamicWorkflow?: boolean;
   /** node_repl（js）默认关闭，由官方 browser-use 插件启用。 */
   includeNodeRepl?: boolean;
-  // FORK：上下文回收面与记忆面的三项注册选项由 ctx-tools.ts 的
-  // MagicContextToolRegistrationOptions 提供（extends 到本接口）。
   /** browser-use 说明和 agent.browsers 注入由官方 browser-use 插件 + 宿主 browser bridge 共同启用。 */
   includeBrowserUse?: boolean;
   embeddedSearchEnabled?: boolean;
@@ -261,9 +251,6 @@ export function registerBuiltInTools(
     if (entry.metadata.name === "js" && options.includeNodeRepl !== true) {
       continue;
     }
-    if (!isMagicContextToolEnabled(entry.metadata.name, options)) {
-      continue;
-    }
     registry.register(resolveBuiltInToolEntryForBranch(entry, options), {
       silentDuplicateWarning: options.silentDuplicateWarnings,
     });
@@ -310,9 +297,5 @@ function resolveBuiltInToolEntryForBranch(
       browserUseEnabled: options.includeBrowserUse === true,
     });
   }
-  // FORK（Step 14）：上下文回收面与记忆面四工具的 preset 分档。只换 `metadata.description`，参数
-  // schema / 权限 / 预算 / 超时一律不动——分档是「同一份能力的详简叙述」，不是第二个工具。
-  // 与 Agent/Task 的灰度门同款纪律：首次装配与分支刷新走同一个 options 推导，两次产出的
-  // 描述必然一致（否则一次刷新就会把换档结果悄悄翻回 full）。
-  return applyMagicContextToolDescription(entry, options);
+  return entry;
 }

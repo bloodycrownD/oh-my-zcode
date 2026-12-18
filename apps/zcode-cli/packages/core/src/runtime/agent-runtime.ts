@@ -122,8 +122,6 @@ import type { AgentRuntimeInternal } from "./internal.js";
 import { InMemoryRuntimeTaskRegistry, type RuntimeTaskRegistry } from "../runtime-task/registry.js";
 import type { ChildClientPortsContext, ClientFacingPorts } from "./helpers/child-client-ports.js";
 import type { ProjectMemoryExtractionScheduler } from "./helpers/project-memory-extraction.js";
-import type { MagicContextTurnTransform } from "./helpers/magic-context-turn-transform.js";
-import type { MagicContextPromptSectionResolver } from "./helpers/magic-context-prompt-section.js";
 import { projectPersistentAgentMemoryTools } from "../subagent/persistent-memory.js";
 import type { WorkspaceHookRuntimeAdmissionPort } from "../hooks/workspace-hook-runtime-admission.js";
 import { disposeNodeReplSession } from "../tool/handlers/node-repl.js";
@@ -173,12 +171,6 @@ export class AgentRuntime {
   private memoryRoot?: string;
   private memoryIndexContent?: string;
   private memoryExtractionScheduler?: ProjectMemoryExtractionScheduler;
-  /** Step 19b：每请求 magic-context transform 端口；装配层 flag off 时不注入。 */
-  private magicContextTurnTransform?: MagicContextTurnTransform;
-  /** Step 13（D1）：`## Magic Context` 段装配端口；缺席即 flag off / 装配失败。 */
-  private magicContextPromptSection?: MagicContextPromptSectionResolver;
-  /** Step 14：prompt-surface 分档描述求值器；缺席即不换档（full 原文照注册）。 */
-  private magicContextToolDescription?: AgentRuntimeDeps["magicContextToolDescription"];
   private contextSourcePort?: ContextSourcePort;
   private skillPort?: SkillPort;
   private mcpPort?: McpPort;
@@ -303,14 +295,6 @@ export class AgentRuntime {
     this.executor = tooling.executor;
 
     this.contextBuilder = deps.contextBuilder ?? null;
-    // Step 19b：端口在场即注册门。装配层在 `features.magicContext === false` 时
-    // 根本不构造它，于是关闭态下 turn-loop 的插入点是纯判空。
-    this.magicContextTurnTransform = deps.magicContextTurnTransform;
-    // Step 13（D1）：`## Magic Context` 段装配端口。与上一位同一个门、同一个理由：
-    // 装配层在 `features.magicContext === false` 时不构造它，context builder 的插入点
-    // 因此是纯判空，关闭态下原生 `# Memory` 段按既有规则照常注入。
-    this.magicContextPromptSection = deps.magicContextPromptSection;
-    this.magicContextToolDescription = deps.magicContextToolDescription;
     if (this.contextBuilder) {
       runtime.initializeMessageHistoryFromContext(this.contextBuilder, this.rootTraceContext);
       this.contextInitialized = true;

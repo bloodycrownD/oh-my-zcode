@@ -10,10 +10,6 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./ctx-commands": {
-      "types": "./dist/ctx-commands/index.d.ts",
-      "import": "./dist/ctx-commands/index.js"
-    },
     "./v4-replay": {
       "types": "./dist/zcode-protocol-v4/replay.d.ts",
       "import": "./dist/zcode-protocol-v4/replay.js"
@@ -22,20 +18,8 @@
   "scripts": {
     "build": "tsc",
     "clean": "node ../../scripts/clean-dist.mjs",
-    "test:magic-context": "node --test scripts/test-magic-context-turn-transform.mjs",
-    "test:settle-background": "node --test scripts/test-settle-background.mjs",
-    "test:mural-media-blocks": "node --test scripts/test-mural-media-blocks.mjs",
-    "test:tool-result-media-roundtrip": "node --test scripts/test-tool-result-media-roundtrip.mjs",
     "test:e2e-live-all": "node --test scripts/test-e2e-live-all.mjs",
-    "test:magic-context-absent-event": "node --test scripts/test-magic-context-absent-event.mjs",
-    "test:magic-context-historian": "node --test scripts/test-magic-context-historian.mjs",
-    "test:magic-context-child-sessions": "node --test scripts/test-magic-context-child-sessions.mjs",
     "test:history-actor-policy": "tsx --test scripts/test-history-actor-policy.mjs",
-    "test:magic-context-config-rpc": "node scripts/test-magic-context-config-rpc.mjs",
-    "test:magic-context-memories-rpc": "node scripts/test-magic-context-memories-rpc.mjs",
-    "test:magic-context-usage": "node --test scripts/test-magic-context-usage-projection.mjs",
-    "test:magic-context-tag-strip": "tsx --test scripts/test-magic-context-tag-strip.mjs",
-    "test:mc-upstream-surface": "node scripts/test-mc-upstream-surface.mjs",
     "test:held-queue-routing": "tsx --test scripts/test-held-queue-routing.mjs",
     "test:turn-directory": "tsx --test scripts/test-turn-directory.mjs",
     "test:turn-manifest-entry": "tsx --test scripts/test-turn-manifest-entry.mjs",
@@ -48,7 +32,6 @@
     "test:edit-retry-model": "tsx --test scripts/test-edit-retry-model.mjs",
     "test:default-model-live": "tsx --test scripts/test-default-model-live.mjs",
     "test:model-live": "node --test scripts/test-model-live.mjs",
-    "test:prompt-surface-toolset-hash": "node --test scripts/test-prompt-surface-toolset-hash.mjs",
     "test:subagent-live-model": "node --test scripts/test-subagent-live-model.mjs",
     "test:prompt-language-rpc": "node --test scripts/test-prompt-language-rpc.mjs",
     "test:session-mapper-parts": "tsx --test scripts/test-session-mapper-parts.mjs",
@@ -57,7 +40,6 @@
     "typecheck": "tsc --noEmit",
     "lint": "oxlint src",
     "lint:fix": "oxlint --write src",
-    "test:mc-section-zh": "node scripts/test-magic-context-section-zh.mjs",
     "test:publisher-buffer-clamp": "tsx --test scripts/test-publisher-buffer-clamp.mjs",
     "test:model-request-slim": "tsx --test scripts/test-model-request-slim.mjs",
     "test:dwf-read-narrowing": "tsx --test scripts/test-dwf-read-narrowing.mjs",
@@ -76,7 +58,6 @@
     "@zcode/dynamic-workflow": "workspace:*",
     "@zcode/dynamic-workflow-runtime": "workspace:*",
     "@zcode/i18n": "workspace:*",
-    "@zcode/magic-context": "workspace:*",
     "@zcode/provider": "workspace:*",
     "@zcode/provider-node": "workspace:*",
     "@zcode/shared": "workspace:*",

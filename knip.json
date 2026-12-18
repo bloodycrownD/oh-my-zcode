@@ -27,13 +27,6 @@
     },
     "apps/zcode-cli/packages/browser-use-plugin": {
       "entry": ["src/browser-client.ts"]
-    },
-    "apps/zcode-cli/packages/magic-context": {
-      "ignore": ["src/**"],
-      "ignoreDependencies": ["ai-tokenizer"]
-    },
-    "apps/zcode-cli/packages/cli": {
-      "ignoreDependencies": ["@zcode/magic-context"]
     }
   },
   "ignore": [

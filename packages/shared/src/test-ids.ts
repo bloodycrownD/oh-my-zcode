@@ -363,54 +363,6 @@ export const TID_RESOURCE_MANAGER_STORAGE_CONFIRM_ACCEPT =
 /** 资源管理器「存储」tab：清理确认框取消按钮 */
 export const TID_RESOURCE_MANAGER_STORAGE_CONFIRM_CANCEL =
   "resource-manager-storage-confirm-cancel";
-// FORK（magic-context-memory-management / Step 8）：「记忆」分区改挂 magic-context
-// 跨会话项目记忆管理面板，原原生工作区记忆 viewer 的 settings-memory-* 钩子族随之退场
-// （零消费方后删除）。settings-mcm-* = settings 页 magic-context memories 的缩写，
-// 与「上下文管理」分区的 magic-context-* 本地钩子风格保持一致。
-/** 「项目记忆」管理面板刷新按钮 */
-export const TID_SETTINGS_MCM_REFRESH = "settings-mcm-refresh";
-/** 「项目记忆」管理面板计数汇总 */
-export const TID_SETTINGS_MCM_COUNTS = "settings-mcm-counts";
-/** 「项目记忆」管理面板分类过滤徽章（动态后缀为分类，`all` 为全部分类） */
-export const TID_SETTINGS_MCM_CATEGORY_FILTER = "settings-mcm-category-filter";
-/** 「项目记忆」管理面板记忆条目行（动态后缀为记忆 id） */
-export const TID_SETTINGS_MCM_ITEM = "settings-mcm-item";
-/** 「项目记忆」管理面板条目勾选框（动态后缀为记忆 id） */
-export const TID_SETTINGS_MCM_ITEM_SELECT = "settings-mcm-item-select";
-/** 「项目记忆」管理面板全选勾选框 */
-export const TID_SETTINGS_MCM_SELECT_ALL = "settings-mcm-select-all";
-/** 「项目记忆」管理面板批量废弃按钮 */
-export const TID_SETTINGS_MCM_ARCHIVE_SELECTED = "settings-mcm-archive-selected";
-/** 「项目记忆」管理面板废弃确认对话框 */
-export const TID_SETTINGS_MCM_ARCHIVE_DIALOG = "settings-mcm-archive-dialog";
-/** 「项目记忆」管理面板废弃原因输入框 */
-export const TID_SETTINGS_MCM_ARCHIVE_REASON = "settings-mcm-archive-reason";
-/** 「项目记忆」管理面板废弃确认按钮 */
-export const TID_SETTINGS_MCM_ARCHIVE_CONFIRM = "settings-mcm-archive-confirm";
-/** 「项目记忆」管理面板废弃取消按钮 */
-export const TID_SETTINGS_MCM_ARCHIVE_CANCEL = "settings-mcm-archive-cancel";
-/** 「项目记忆」管理面板空态占位（该项目暂无记忆） */
-export const TID_SETTINGS_MCM_EMPTY = "settings-mcm-empty";
-/** 「项目记忆」管理面板不可用占位（CLI 过旧 / 记忆功能未启用） */
-export const TID_SETTINGS_MCM_UNAVAILABLE = "settings-mcm-unavailable";
-/** 「项目记忆」管理面板加载失败横幅 */
-export const TID_SETTINGS_MCM_LOAD_ERROR = "settings-mcm-load-error";
-/**
- * 「项目记忆」管理面板加载更多按钮（旧版累加模式遗留；session-memory-and-context P1
- * 起数字分页替换，UI 不再使用，常量保留防外部定位面断裂）。
- */
-export const TID_SETTINGS_MCM_LOAD_MORE = "settings-mcm-load-more";
-// FORK（session-memory-and-context / P1）：数字分页控件（上一页/下一页 + 页码指示）。
-/** 「项目记忆」管理面板分页上一页按钮 */
-export const TID_SETTINGS_MCM_PAGE_PREV = "settings-mcm-page-prev";
-/** 「项目记忆」管理面板分页下一页按钮 */
-export const TID_SETTINGS_MCM_PAGE_NEXT = "settings-mcm-page-next";
-/** 「项目记忆」管理面板分页页码按钮（动态后缀为页码，1 基） */
-export const TID_SETTINGS_MCM_PAGE_NUMBER = "settings-mcm-page-number";
-/** 「项目记忆」管理面板每页条数选择器 */
-export const TID_SETTINGS_MCM_PAGE_SIZE = "settings-mcm-page-size";
-/** 「项目记忆」管理面板条目展开/收起按钮（动态后缀为记忆 id） */
-export const TID_SETTINGS_MCM_ENTRY_EXPAND = "settings-mcm-entry-expand";
 /** 常规设置中的 AskUserQuestion 自动继续开关 */
 export const TID_SETTINGS_ASK_USER_QUESTION_AUTO_RESOLUTION_SWITCH =
   "settings-ask-user-question-auto-resolution-switch";
@@ -491,8 +443,6 @@ export const TID_CHAT_MODE_SELECT_TRIGGER = "chat-mode-select-trigger";
 export const TID_CHAT_MODE_SELECT_ITEM = "chat-mode-select-item";
 /** 聊天工具栏 context 消耗按钮 */
 export const TID_CHAT_CONTEXT_USAGE_TRIGGER = "chat-context-usage-trigger";
-/** context 面板内的 magic-context 预算段（D-13；字段缺席时该段不渲染，e2e 据此断言） */
-export const TID_CHAT_CONTEXT_USAGE_MAGIC_CONTEXT = "chat-context-usage-magic-context";
 /** 思考块折叠触发按钮 */
 export const TID_CHAT_REASONING_TRIGGER = "chat-reasoning-trigger";
 /** 思考块折叠内容容器 */

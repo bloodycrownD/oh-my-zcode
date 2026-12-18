@@ -1,13 +1,12 @@
-// Magic Context `§N§` 标签的剥离工具（落库边界与消费端共用）。
+// 旧版上下文工具 `§N§` 章节标签的剥离工具（落库边界与消费端共用）。
 //
-// 语义逐字对齐上游
-// `apps/zcode-cli/packages/magic-context/src/core/hooks/magic-context/tag-content-primitives.ts`：
-//   - stripMagicContextTagPrefix   ← 上游 stripTagPrefix（同文件 L115-130）
-//   - stripMagicContextTagNotation ← 上游 stripPersistedAssistantText（同文件 L95-104，
-//                                    由上游 text-complete.ts:27-35 在持久化边界调用）
-//   - hasMagicContextTagNotation   ← 本仓新增的只读探测（上游无对应物）
+// 语义逐字对齐旧版上下文工具的 `tag-content-primitives.ts`：
+//   - stripLegacySectionTagPrefix   ← 旧版 stripTagPrefix（同文件 L115-130）
+//   - stripLegacySectionTagNotation ← 旧版 stripPersistedAssistantText（同文件 L95-104，
+//                                     由 text-complete.ts:27-35 在持久化边界调用）
+//   - hasLegacySectionTagNotation   ← 本仓新增的只读探测（无旧版对应物）
 //
-// 为什么不能只在存储层直接丢掉标签：MC 的 § 打标是它自己的消息身份与提示词缓存锚
+// 为什么不能只在存储层直接丢掉标签：旧版上下文工具的 § 打标是它自己的消息身份与提示词缓存锚
 // （transform 每轮按 tag id 重新打标），运行期必须原样保留；需要剥掉的只是模型把
 // 「每条回复以 §N§ 开头」这条提示词要求抄进正文后产生的**可见前缀**。因此剥离放在
 // 两个边界：①落库前（新数据不再写入可见前缀）；②消费端读取时（历史库已有的前缀在
@@ -31,7 +30,7 @@ const TAG_PREFIX_REGEX = /^(?:§\d+§\s*)+/;
 // 当前 <session-history> 字节用 `## N-M · date · title` 标题，但已缓存的 m0 在下一次
 // 自然折叠前保持字节不变，所以这段修复必须继续接受旧格式教出来的畸形前缀。
 //
-// 该正则让 stripMagicContextTagPrefix 在下一次打标之前清掉畸形前缀；否则
+// 该正则让 stripLegacySectionTagPrefix 在下一次打标之前清掉畸形前缀；否则
 // `/^(?:§\d+§\s*)+/` 匹配不到、畸形前缀原地留下，又在其前面打一个新 `§N§ `，
 // 形成双标签并在此后每次 transform 中被强化。
 const MALFORMED_TAG_PREFIX_REGEX = /^(?:§\d+">§(?:\d+§)?\s*)+/;
@@ -71,13 +70,13 @@ const MALFORMED_TAG_GLOBAL_REGEX = /\u00a7\d+">(?:\u00a7(?:\d+\u00a7)?)?/g;
 const STRAY_SECTION_CHAR_REGEX = /\u00a7/g;
 
 /**
- * 只剥文本开头的 `§` 形态 MC 标签，对应上游 `stripTagPrefix`（L115-130）。
+ * 只剥文本开头的 `§` 形态旧版章节标签，对应 stripTagPrefix（L115-130）。
  *
  * 不剥裸前导数字——它们可能是合法用户内容（`99 files`、`2024 roadmap`、编号列表）。
  * 支持正常 `§N§` 叠加、畸形 hybrid `§N">§`、悬空 `§N$`；最多迭代 8 轮以覆盖
  * 「剥完一层又露出下一层」的叠加形态。
  */
-export function stripMagicContextTagPrefix(value: string): string {
+export function stripLegacySectionTagPrefix(value: string): string {
   let stripped = value;
   for (let pass = 0; pass < 8; pass++) {
     const prev = stripped;
@@ -98,7 +97,7 @@ export function stripMagicContextTagPrefix(value: string): string {
  * 顺序：前导良构 → 全局 `§N§` 对 → 畸形 hybrid → 悬空 `§N<closer?>` → 残余 `§` → trim。
  * 只剥 `§` 形态标签，绝不剥裸前导数字（`99 files`、`2024 roadmap`、`1. do this` 原样保留）。
  */
-export function stripMagicContextTagNotation(value: string): string {
+export function stripLegacySectionTagNotation(value: string): string {
   let text = value.replace(WELL_FORMED_LEADING_TAG_PREFIX_REGEX, "");
   text = text.replace(COMPLETE_TAG_PAIR_GLOBAL_REGEX, "");
   text = text.replace(MALFORMED_TAG_GLOBAL_REGEX, "");
@@ -110,9 +109,9 @@ export function stripMagicContextTagNotation(value: string): string {
 }
 
 /**
- * 文本是否含 MC 标签记法（判定标准与 {@link stripMagicContextTagNotation} 同源：
+ * 文本是否含旧版章节标签记法（判定标准与 {@link stripLegacySectionTagNotation} 同源：
  * 剥完是否与原文去首尾空白后不同）。
  */
-export function hasMagicContextTagNotation(value: string): boolean {
-  return stripMagicContextTagNotation(value) !== value.trim();
+export function hasLegacySectionTagNotation(value: string): boolean {
+  return stripLegacySectionTagNotation(value) !== value.trim();
 }

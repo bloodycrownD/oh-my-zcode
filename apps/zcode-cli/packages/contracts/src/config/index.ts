@@ -35,13 +35,9 @@ export const ConfigKey = {
   FeatureMemory: "features.memory",
   FeatureSkill: "features.skill",
   FeatureMcp: "features.mcp",
-  FeatureMagicContext: "features.magicContext",
 
   // Memory
   MemoryUse: "memory.use",
-
-  // Magic Context 参数域（D-12 配置真源 ~/.omz/cli/config.json 顶层 `magicContext`）
-  MagicContext: "magicContext",
 
   // MCP
   McpServers: "mcp.servers",
@@ -95,18 +91,6 @@ export type ConfigKey = (typeof ConfigKey)[keyof typeof ConfigKey];
 
 /**
  * 每个 key 的值类型；链尾的兜底是 `unknown`。
- *
- * FORK（S23 / D-12）：`"magicContext"` 走的就是链尾兜底 `unknown`——它曾有一个
- * `K extends "magicContext" ? unknown : unknown` 的恒等分支，与兜底同值、对类型零贡献，
- * 却让人以为这个 key 有特殊承载类型。分支已删，理由登记在该类型定义之后。
- *
- * 为什么是 `unknown` 而不是结构类型：`@zcode/magic-context` 的
- * `MagicContextConfig` 是 zod 推断出的 ~20 字段子树，contracts 是它所有下游包的
- * 类型底座。为它加一条 workspace 依赖边会把包图倒过来（包已经依赖 contracts 的
- * 兄弟），并且把 schema 一旦演化就变成契约破坏。改由**消费侧 narrow**：adapters 的
- * `ZCodeConfigFileSchema` 与 `workspace/updateMagicContextConfig` handler 都用包内
- * `MagicContextConfigSchema` 做运行时校验，bootstrap 侧 `import type` 收窄，
- * 于是「进入 ConfigPort 的值一定已通过 schema」成为运行时不变量而非类型保证。
  */
 export type ConfigValue<K extends ConfigKey> = K extends "modelStream.idleTimeoutMs"
   ? number
@@ -131,7 +115,6 @@ export type ConfigValue<K extends ConfigKey> = K extends "modelStream.idleTimeou
                   | "features.memory"
                   | "features.skill"
                   | "features.mcp"
-                  | "features.magicContext"
                   | "skills.enabled"
                   | "skills.includeInstructions"
               ? boolean
@@ -174,18 +157,6 @@ export type ConfigValue<K extends ConfigKey> = K extends "modelStream.idleTimeou
                                                   : K extends "promptLanguage"
                                                     ? PromptLanguage
                                                     : unknown;
-// `"magicContext"` 曾在这里占一个恒等分支（`K extends "magicContext" ? unknown : unknown`）。
-// 它与兜底完全同值，因此对类型**零**贡献，却让读者以为这个 key 有特殊承载类型——
-// 而它的承载类型恰恰就是兜底的 `unknown`。删掉分支、改成这条注释，理由见
-// `ConfigValue` 的头注：唯一权威结构在 `@zcode/magic-context` 的
-// `MagicContextConfig`，contracts 只能声明 `unknown`。
-//
-// 恒等分支删掉后，「key 还在不在」就只剩注释在说了——所以下面这条编译期锚点把它钉住：
-// 删掉 `ConfigKey.MagicContext` 里那个 `"magicContext"` 字面量，会让本行**编译失败**
-// （`"magicContext"` 不再是合法 `ConfigKey`），而不是静默地让整条链退回兜底。
-// `_` 前缀是 oxlint 的未使用豁免；类型别名把它固定成 `ConfigKey` 而非 `string`。
-const _: ConfigKey = "magicContext";
-type _MagicContextConfigKeyAnchor = typeof _;
 
 // ============================================================
 // Config Scope
@@ -261,20 +232,10 @@ export interface RuntimeConfig {
     memory: boolean;
     skill: boolean;
     mcp: boolean;
-    magicContext: boolean;
   };
   memory: {
     use: boolean;
   };
-  /**
-   * FORK（S23 / D-12）：magic-context 参数域。承载类型 `unknown` 的理由与
-   * `ConfigValue<"magicContext">` 分支同源（见上方注释）：唯一权威结构是包内
-   * `MagicContextConfig`，这里只声明「这个域存在」。
-   *
-   * 缺席（undefined）表示配置文件没写过这个域，消费侧应回落到
-   * `DEFAULT_MAGIC_CONTEXT_CONFIG`（由 adapters 的 `getDefaultValue()` 登记）。
-   */
-  magicContext?: unknown;
   mcp: {
     servers: Record<string, McpServerConfig>;
   };
@@ -316,8 +277,6 @@ export interface RuntimeConfigPatch {
   network?: Partial<RuntimeConfig["network"]>;
   features?: Partial<RuntimeConfig["features"]>;
   memory?: Partial<RuntimeConfig["memory"]>;
-  /** FORK（S23 / D-12）：见 `RuntimeConfig.magicContext` 的类型承载说明。 */
-  magicContext?: unknown;
   mcp?: Partial<RuntimeConfig["mcp"]>;
   plugins?: Partial<RuntimeConfig["plugins"]>;
   skills?: Partial<RuntimeConfig["skills"]>;
@@ -369,10 +328,6 @@ export const DefaultRuntimeConfig: RuntimeConfig = {
     memory: true,
     skill: true,
     mcp: true,
-    // D-11 收官：magicContext 随 MVP 验收（T-M1..T-M8）与「压缩移除全量回归」
-    // 一并通过，在 step 28 翻为默认开启。off 现在只表示「transform 直通、无预算
-    // 管理」这条用户显式退路（T-M8 语义），因此与邻居的 `?? true` 一致。
-    magicContext: true,
   },
   memory: {
     use: true,

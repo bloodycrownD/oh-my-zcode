@@ -30,9 +30,9 @@
  * 隔离：测试内显式 `ZCODE_STORAGE_DIR` 指向临时目录，绝不触碰真实 `~/.omz`。
  *
  * 运行前需先构建：`pnpm --filter @zcode/contracts build`、
- * `pnpm --filter @zcode/magic-context build`、`pnpm --filter @zcode/adapters build`
+ * `pnpm --filter @zcode/adapters build`
  * （本脚本 import 编译产物 `dist/`，并用 resolve 钩子把发布原始 TS 的 workspace
- *  包改指到同布局 dist，手法同 `test-magic-context-domain.mjs`）。
+ *  包改指到同布局 dist）。
  */
 
 import assert from "node:assert/strict";
@@ -157,7 +157,9 @@ function createBashExecutionRequest(args) {
     outputLimit: {
       maxInlineBytes: 30_000,
       maxBufferBytes: 30_000,
-      ...(args.maxPersistedBytes === undefined ? {} : { maxPersistedBytes: args.maxPersistedBytes }),
+      ...(args.maxPersistedBytes === undefined
+        ? {}
+        : { maxPersistedBytes: args.maxPersistedBytes }),
       persistOutput: args.persistOutput ?? "on_truncate",
     },
     trace: {
@@ -181,7 +183,7 @@ async function createFloodScript(workspace) {
       "let line = 0;",
       "const timer = setInterval(() => {",
       "  for (let batch = 0; batch < 200; batch += 1) {",
-      '    process.stdout.write(`omz-flood-line-${line++}\\n`);',
+      "    process.stdout.write(`omz-flood-line-${line++}\\n`);",
       "  }",
       "}, 5);",
       "process.on('exit', () => clearInterval(timer));",
@@ -198,11 +200,7 @@ async function createFloodScript(workspace) {
  */
 async function createPinnedOutputScript(workspace, scriptName, payload) {
   const scriptPath = join(workspace.rootDir, scriptName);
-  await writeFile(
-    scriptPath,
-    `process.stdout.write(${JSON.stringify(payload)});\n`,
-    "utf8",
-  );
+  await writeFile(scriptPath, `process.stdout.write(${JSON.stringify(payload)});\n`, "utf8");
   return scriptPath;
 }
 
@@ -272,7 +270,10 @@ test("T-C1-1b: 合法 env 覆盖生效（含区间边界 1MiB / 1GiB）", () => 
     resolveBashRuntimeOutputLimitBytes({ ZCODE_EXEC_OUTPUT_LIMIT_BYTES: "2097152" }),
     2 * MIB,
   );
-  assert.equal(resolveBashRuntimeOutputLimitBytes({ ZCODE_EXEC_OUTPUT_LIMIT_BYTES: "1048576" }), MIB);
+  assert.equal(
+    resolveBashRuntimeOutputLimitBytes({ ZCODE_EXEC_OUTPUT_LIMIT_BYTES: "1048576" }),
+    MIB,
+  );
   assert.equal(
     resolveBashRuntimeOutputLimitBytes({ ZCODE_EXEC_OUTPUT_LIMIT_BYTES: "1073741824" }),
     GIB,
@@ -414,10 +415,7 @@ test("T-C1-2c: 非法 env 在请求级回落默认 256MiB（不按边界猜测�
 test("T-C1-2d: 请求级回潮网——core/adapters 不再硬填 maxPersistedBytes", () => {
   // 跨包静态守卫：P1-2 的回归形态是「某处又写死 maxPersistedBytes」，
   // 行为测试要灌满上限才暴露；这里直接读源码钉住形状。
-  const coreBashHandler = join(
-    REPO_ROOT,
-    "apps/zcode-cli/packages/core/src/tool/handlers/bash.ts",
-  );
+  const coreBashHandler = join(REPO_ROOT, "apps/zcode-cli/packages/core/src/tool/handlers/bash.ts");
   const backgroundLifecycle = join(
     REPO_ROOT,
     "apps/zcode-cli/packages/adapters/src/exec/node-execution-adapter-lifecycle.ts",
@@ -670,41 +668,36 @@ test(
 
 // ── T-C1-5：env 覆盖端到端 + 未超限文件字节不变 ────────────────────────────
 
-test(
-  "T-C1-5a: env 覆盖 2MiB 时未超限文件字节不变",
-  { timeout: OVERSIZE_TOTAL_MS },
-  async () => {
-    const workspace = createWorkspace();
-    let adapter;
-    try {
-      adapter = createAdapter(workspace, { ZCODE_EXEC_OUTPUT_LIMIT_BYTES: String(2 * MIB) });
-      // 输出量约 51KiB，远低于 2MiB：不应触发看门狗，文件字节原样保留。
-      const payload = "omz-under-limit-payload\n".repeat(2500);
-      const scriptPath = await createPinnedOutputScript(
-        workspace,
-        "omz-under-limit.mjs",
-        payload,
-      );
-      const request = createBashExecutionRequest({
-        command: `node "${scriptPath}"`,
-        sessionId: "sess_under",
-        toolCallId: "call_under",
-        persistOutput: "always",
-      });
-      const started = await adapter.runBashWithBackgroundLifecycle(request, { mode: "explicit" });
-      assert.equal(started.kind, "backgrounded");
-      if (started.kind !== "backgrounded") return;
-      const snapshot = await adapter.waitForBackgroundTask(started.task.taskId);
-      assert.equal(snapshot?.status, "completed", "未超限任务必须正常完成");
-      const text = await readFile(execOutputPath(workspace.rootDir, "sess_under", "call_under"), "utf8");
-      assert.equal(text, payload, "未超限输出必须逐字节保留");
-      assert.equal(text.includes("[truncated "), false, "未超限不得出现截断标记");
-    } finally {
-      await adapter?.close().catch(() => undefined);
-      workspace.cleanup();
-    }
-  },
-);
+test("T-C1-5a: env 覆盖 2MiB 时未超限文件字节不变", { timeout: OVERSIZE_TOTAL_MS }, async () => {
+  const workspace = createWorkspace();
+  let adapter;
+  try {
+    adapter = createAdapter(workspace, { ZCODE_EXEC_OUTPUT_LIMIT_BYTES: String(2 * MIB) });
+    // 输出量约 51KiB，远低于 2MiB：不应触发看门狗，文件字节原样保留。
+    const payload = "omz-under-limit-payload\n".repeat(2500);
+    const scriptPath = await createPinnedOutputScript(workspace, "omz-under-limit.mjs", payload);
+    const request = createBashExecutionRequest({
+      command: `node "${scriptPath}"`,
+      sessionId: "sess_under",
+      toolCallId: "call_under",
+      persistOutput: "always",
+    });
+    const started = await adapter.runBashWithBackgroundLifecycle(request, { mode: "explicit" });
+    assert.equal(started.kind, "backgrounded");
+    if (started.kind !== "backgrounded") return;
+    const snapshot = await adapter.waitForBackgroundTask(started.task.taskId);
+    assert.equal(snapshot?.status, "completed", "未超限任务必须正常完成");
+    const text = await readFile(
+      execOutputPath(workspace.rootDir, "sess_under", "call_under"),
+      "utf8",
+    );
+    assert.equal(text, payload, "未超限输出必须逐字节保留");
+    assert.equal(text.includes("[truncated "), false, "未超限不得出现截断标记");
+  } finally {
+    await adapter?.close().catch(() => undefined);
+    workspace.cleanup();
+  }
+});
 
 test("T-C1-5b: 上限文案随 env 覆盖变化", () => {
   assert.equal(formatExecOutputLimitBytes(256 * MIB), "256MiB");

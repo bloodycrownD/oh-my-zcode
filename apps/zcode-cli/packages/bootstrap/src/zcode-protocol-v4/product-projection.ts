@@ -11,11 +11,6 @@ import {
   projectToolActivity,
   clearSettledOutputPreviews,
 } from "./product-projection-bash-progress.js";
-// FORK（D-13）：magic-context 预算摘要的存在性投影 / conflation 在独立文件里。
-import {
-  magicContextUsageField,
-  transitionMagicContextUsage,
-} from "./magic-context-usage-state.js";
 import type {
   AssistantFeedbackUpdatedPayload,
   DynamicWorkflowRunProgressPayload,
@@ -101,7 +96,6 @@ import type {
   ToolCallDisplay,
   ToolCallRow,
   SessionUsageState,
-  SessionMagicContextUsage,
   RunningSubagentSummary,
   SubagentProjectionState,
   TurnHeaderRow,
@@ -736,7 +730,6 @@ export class ProductProjection {
               }
             : null,
           cumulative,
-          ...magicContextUsageField(current.magicContext),
         },
       };
       return;
@@ -759,17 +752,8 @@ export class ProductProjection {
             ? null
             : { ...seededContextWindow, maxTokens: seededContextWindow.maxTokens },
         cumulative,
-        ...magicContextUsageField(current.magicContext),
       },
     };
-  }
-
-  /** magic-context 预算摘要（D-13）的 side state 写入口；实现体见 `magic-context-usage-state.ts`。 */
-  applyMagicContextUsage(usage: SessionMagicContextUsage | null | undefined): ConversationDelta[] {
-    const transition = transitionMagicContextUsage(this.snapshot.usage, usage);
-    if (transition.deltas.length === 0) return [];
-    this.snapshot = { ...this.snapshot, usage: transition.usage };
-    return transition.deltas;
   }
 
   /**

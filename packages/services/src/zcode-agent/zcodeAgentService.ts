@@ -96,7 +96,6 @@ import {
   type ZCodeTaskMode,
 } from "@zcode/shared";
 import { createServiceLogger } from "#src/logger/serviceLogger.js";
-import { createMagicContextWorkspaceMethods } from "./magic-context-workspace-methods.js";
 import { isProtocolMethodNotFoundError } from "./protocol-method-not-found.js";
 import { buildWorkspaceRef } from "./workspace-ref.js";
 import { mergeAutomationMutationToolDenylist } from "#src/zcode-agent/automationToolPolicy.js";
@@ -395,9 +394,6 @@ interface SessionEventSequenceState {
   liveEventIdOrder: string[];
   lastAssignedSeq: number;
 }
-
-
-
 
 // 已保存工作流的 target 是否带 workspace：项目档、以及
 // GUI 项目组里明说 `scope:"global"` 的动作都带 workspacePath；只给 `{ scope: "global" }` 的
@@ -3042,12 +3038,10 @@ export function createZCodeAgentService(
       );
     },
 
-    ...createMagicContextWorkspaceMethods({ getReadOnlyClient }),
-
     // FORK（prompt-language-option）：模型语言读回。
     // FORK（system-language-unification）：合并为「系统语言」后，读侧服务于界面语言 →
     // 模型语言的联动同步（useSystemLanguagePromptSync），不再有设置行初值。
-    // 走与 magic-context 同一条 read-only 控制面（provider/model 未就绪也可用）。
+    // 走只读控制面（provider/model 未就绪也可用）。
     // 旧 CLI 不认识该方法（-32601）时按失败即降级：返回 supported:false + "auto"，
     // 让联动方静默跳过，而不是抛错影响界面语言主路径。
     async readPromptLanguage(params: ZCodeAgentWorkspaceTarget) {

@@ -16,7 +16,7 @@
  *   D. 通知文本按真实总数渲染：`<reports count="65536" shown="M">`，M < 65536。
  *
  * 依赖已构建的 dist：`pnpm --dir apps/zcode-cli --filter "@zcode/core" build`（陈旧时先重建）。
- * 口径与 `test-magic-context-prompt-section.mjs` 同款：node --test + `../dist/**` import。
+ * 口径同其他 node --test 脚本：node --test + `../dist/**` import。
  */
 
 import assert from "node:assert/strict";
@@ -28,7 +28,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const REPO_ROOT = fileURLToPath(new URL("../../../../../", import.meta.url));
 
 /**
- * 与 `test-magic-context-prompt-section.mjs` 同一范式：workspace 包的 dist 之间存在「dist 引用
+ * 与其他 dist 依赖测试同一范式：workspace 包的 dist 之间存在「dist 引用
  * dist」与「dist 引用 ts 源码」两种形态（`@zcode/shared` 的 exports 直指 `src/*.ts`），把被测链会
  * 碰到的 workspace 包指到各自 dist，node 才不必解析 `.ts`。被测的 core 代码走 `../dist/**`。
  */

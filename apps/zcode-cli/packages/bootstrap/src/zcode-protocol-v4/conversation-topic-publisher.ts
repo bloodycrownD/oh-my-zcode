@@ -26,7 +26,6 @@ import type {
   DeliveryProfile,
   DeliveryProfileName,
   QueueItem,
-  SessionMagicContextUsage,
   SessionRuntimeAvailability,
   StatePatch,
   SubscribeAck,
@@ -56,7 +55,6 @@ import {
   turnDirectoryPreview,
   type TurnManifestEntry,
 } from "./turn-manifest-entry.js";
-import { magicContextTopicDeltas } from "./magic-context-topic-publish.js";
 import {
   ProductProjection,
   type StableForkCandidateResolution,
@@ -1015,23 +1013,6 @@ export class ConversationTopicPublisher {
       this.clearRowManifestFacts();
     }
     this.appendDeltas(event.sequenceNumber, deltas);
-  }
-
-  /** D-13：magic-context 预算摘要的 side state 推送。语义与契约见 magic-context-topic-publish.ts。 */
-  publishMagicContextUsage(usage: SessionMagicContextUsage | null): void {
-    this.publishSideState(() => magicContextTopicDeltas(this.projection, usage));
-  }
-
-  /**
-   * 无事件 side state：空 delta 短路 → 刷 wire 上界 → 按当前 seq 记账 + 扇出。
-   * 短路理由见 magic-context-topic-publish.ts；上界是 subscriberBufferLimits 的输入，
-   * 漏刷会让 byteLimit 退回 1MiB 下限。
-   */
-  private publishSideState(produce: () => ConversationDelta[]): void {
-    const deltas = produce();
-    if (deltas.length === 0) return;
-    this.wireSnapshotBytesUpperBound = this.measureWireSnapshotBytes(this.getWireSnapshot());
-    this.appendDeltas(this.currentSeq, deltas);
   }
 
   /** 按 seq 记账 + 扇出（与上游 `appendDeltas` 逐段对齐；空 deltas 只记账不打帧）。 */

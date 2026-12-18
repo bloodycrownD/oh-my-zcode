@@ -9,7 +9,7 @@ import {
 } from "@zcode/contracts";
 import {
   getConversationMessageProjectionPolicy,
-  stripMagicContextTagNotation,
+  stripLegacySectionTagNotation,
 } from "@zcode/shared";
 
 export type SessionTranscriptPart =
@@ -87,7 +87,7 @@ export function projectSessionTranscript(
     const visibleParts = hasStructuredParts ? transcriptParts : [];
     // CLI transcript 是用户可见投影：历史库 assistant 正文里模型自写的 §N§
     // 在读取时剥掉（不回刷历史库）。
-    const text = stripMagicContextTagNotation(
+    const text = stripLegacySectionTagNotation(
       transcriptParts
         .filter(
           (part): part is Extract<SessionTranscriptPart, { type: "text" }> => part.type === "text",

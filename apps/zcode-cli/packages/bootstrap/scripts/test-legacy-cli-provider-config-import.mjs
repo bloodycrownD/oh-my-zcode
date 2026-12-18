@@ -34,8 +34,7 @@
  * maxOutputTokens`，且 `extra_body.max_tokens` 这类嵌套字段不被当成预算。
  *
  * 依赖已构建的 dist：`pnpm --filter @zcode/bootstrap build`（被测实现从
- * `dist/app/legacy-cli-personal-provider-config-importer.js` 加载，与
- * test-magic-context-absent-event 同一手法）。`@zcode/shared` /
+ * `dist/app/legacy-cli-personal-provider-config-importer.js` 加载）。`@zcode/shared` /
  * `@zcode/model-option-map` / `@zcode/provider` 的包入口发布的是原始
  * TypeScript（`exports["."] = "./src/index.ts"`），裸 node 既无法把内部 `.js`
  * 说明符改指到 `.ts`，也会在 strip-only 模式下拒绝参数属性；因此用

@@ -2165,140 +2165,6 @@ const enUS: Record<string, string> = {
   "settings.nativeSearchEnhancements": "Enhanced Find and Grep",
   "settings.nativeSearchEnhancementsDescription":
     "Use enhanced Find and Grep in new sessions and sessions restored after an app restart. Active sessions keep their current setting; Find remains unchanged on Windows.",
-  // FORK（magic-context-memory-management / Step 8）：分区语义切换为跨会话「项目记忆」。
-  "settings.memory": "Project memory",
-  // FORK（Step 29 / D-12）：magic-context 参数域设置分区。
-  "settings.context.title": "Context Management",
-  "settings.context.description":
-    "Context Management (magic-context) trims, folds and compartments conversation history before each request. Changes save automatically and take effect on running sessions immediately — no restart needed.",
-  "settings.context.noWorkspace": "Open a workspace before configuring context management.",
-  "settings.context.loadFailed": "Failed to read the context management configuration.",
-  "settings.context.saveFailed":
-    "Failed to auto-save the context management configuration; the form was restored to the last saved values.",
-  "settings.context.autosave.pending": "Pending auto-save…",
-  "settings.context.autosave.saved": "Saved automatically",
-  "settings.context.enabled.label": "Enable context management",
-  "settings.context.enabled.description":
-    "When off, the transform passes messages through untouched — no budget management and no history folding. The other settings have no effect until it is turned back on.",
-  "settings.context.executeThreshold.label": "Execute threshold",
-  "settings.context.executeThreshold.description":
-    "Once context usage reaches this percentage, queued context operations are forced to execute. This is not where folding starts: size-triggered folding also happens at very low usage — the threshold only decides when already-queued operations are forced through. Higher values execute later and leave less room for output and mid-turn growth; the input keeps itself inside the range the schema allows.",
-  "settings.context.executeThresholdTokens.label": "Execute threshold (token override)",
-  "settings.context.executeThresholdTokens.description":
-    "Override the percentage threshold above with an absolute token count. Leave empty for no override. Only useful when models on the same machine have very different context windows.",
-  "settings.context.executeThresholdTokens.placeholder": "No override",
-  "settings.context.protectedTokens.label": "Protected token floor",
-  "settings.context.protectedTokens.description":
-    "Automatic reclaim never pushes context below this line, preserving the most recent turns. Leave empty for no extra protection.",
-  "settings.context.protectedTokens.placeholder": "No extra protection",
-  "settings.context.historyBudget.label": "History budget share",
-  "settings.context.historyBudget.description":
-    "Share of (usable context × execute threshold) reserved for the session history block. The steady-state context usage is mainly driven by this budget: at the default 0.15 it settles around 30%, at 0.30 around 40%, and at 0.50 it approaches 50% (the exact figure also depends on the baseline, compartments and the protected-tail clamp — measure to confirm). Valid range 0.05–0.5; larger values leave less room for tool output and compartments.",
-  "settings.context.cacheTtl.label": "Prefix cache lifetime",
-  "settings.context.cacheTtl.description":
-    "How long the provider's cached prefix is assumed to stay valid, e.g. 5m or 1h. Use never to make no expiry assumption.",
-  "settings.context.historianModel.label": "Folding model",
-  "settings.context.historianModel.description":
-    "Sidecar model that runs context compartment folding (historian), as provider/model. It inherits the session's current model by default; you can also pin a cheap small model, or turn compartment folding off explicitly. Inherited folding requests are billed at the session model's rates.",
-  "settings.context.historianModel.select": "Select a model",
-  "settings.context.historianModel.inherit": "Inherit the session model (default)",
-  "settings.context.historianModel.clear": "Turn off compartment folding",
-  "settings.context.historianModel.missingHint":
-    "The folding model inherits the session's current model by default, so no extra configuration is needed and compartment folding is never silently disabled — folding requests are billed at that model's rates. Pick a model here to pin one, or choose \"Turn off compartment folding\" if you do not want folding at all.",
-  "settings.context.smartDrops.label": "Smart drops",
-  "settings.context.smartDrops.description":
-    "Layer content-aware reclaim of provably-superseded tool output on top of the existing execute-pass auto-drop. Experimental and off by default; while off the output is byte-identical to positional-only reclaim.",
-  "settings.context.failClosedBlocking.label": "Block requests on failure",
-  "settings.context.failClosedBlocking.description":
-    "When context management cannot operate (storage open failure, schema fence mismatch), block the request with a loud recovery error instead of silently degrading to pass-through.",
-  // FORK (Step 11 / bugfix-batch-20261011): settings copy for the E-group whitelist additions.
-  "settings.context.memoryEnabled.label": "Cross-session project memory",
-  "settings.context.memoryEnabled.description":
-    "When on, project facts settled during sessions are written to the memory store, visible to every agent in later sessions and in ctx_search, and the model can pin facts with ctx_memory. Turning it off retires all memory reads, writes and guidance; context reclamation (folding, compartments, ctx_reduce/ctx_expand) keeps working.",
-  "settings.context.promptSurface.label": "Prompt-surface preset",
-  "settings.context.promptSurface.description":
-    "Completeness of the agent-facing Magic Context surface: the full preset serves complete tool descriptions, the light preset serves compact ones and spends fewer tokens.",
-  "settings.context.promptSurface.full": "Full",
-  "settings.context.promptSurface.light": "Light",
-  "settings.context.promptSurfaceGuidancePath.label": "Guidance override file",
-  "settings.context.promptSurfaceGuidancePath.description":
-    "Path to a file whose contents replace the built-in guidance section. Empty means the built-in guidance is used.",
-  "settings.context.promptSurfaceGuidancePath.placeholder": "Not configured",
-  // FORK (Step 14 / bugfix-batch-20261011): read-only presentation of the per-model
-  // prompt-surface routes. No edit entry by design (same precedent as the
-  // execute_threshold per-model branch); the point is that a configured override is
-  // visible instead of invisible.
-  "settings.context.promptSurfaceOverrides.label": "Per-model overrides",
-  "settings.context.promptSurfaceOverrides.description":
-    "Model-keyed prompt-surface routes and tool-description overrides from config.json. They are presented read-only: this page has no per-model editor, and a save from here keeps them byte-for-byte.",
-  "settings.context.promptSurfaceOverrides.models": "Model routes:",
-  "settings.context.promptSurfaceOverrides.toolDescriptions": "Tool descriptions:",
-  "settings.context.muralEnabled.label": "Experimental memory mural",
-  "settings.context.muralEnabled.description":
-    "When on, project memories that did not fit the context budget are rendered into a single deterministic image served with the prompt — but only when the current turn's model accepts image input. Experimental; off by default.",
-  // FORK（magic-context-memory-management / Step 8）：原生「工作区记忆」viewer 与开关
-  // 退场（内存测试文件与设置页入口一并删除），「记忆」分区改挂 magic-context 跨会话
-  // 项目记忆管理面板：分类/状态徽章、计数汇总、批量废弃（软删除）。
-  "settings.memory.management.noWorkspace": "Open a workspace before managing project memories.",
-  "settings.memory.management.description":
-    "Manage the cross-session project memories stored by the local CLI (a remote workspace still manages local data). Archiving is a soft delete: memories leave the injection surface of later turns and keep an auditable archive record.",
-  "settings.memory.management.loading": "Loading project memories…",
-  "settings.memory.management.loadFailed": "Failed to load project memories",
-  "settings.memory.management.empty": "This project has no project memories yet.",
-  "settings.memory.management.unsupported":
-    "This CLI version does not support project memory management. Update the CLI and try again.",
-  "settings.memory.management.unavailable.disabled":
-    "Cross-session project memory is off. Enable it in the Context management section and try again.",
-  "settings.memory.management.unavailable.unavailable":
-    "The local memory store is unavailable right now. Try again later.",
-  "settings.memory.management.counts.total": "{count} total",
-  "settings.memory.management.counts.active": "{count} active",
-  "settings.memory.management.counts.permanent": "{count} permanent",
-  "settings.memory.management.counts.archived": "{count} archived",
-  "settings.memory.management.counts.merged": "{count} merged",
-  "settings.memory.management.filter.all": "All categories",
-  "settings.memory.management.status.active": "Active",
-  "settings.memory.management.status.permanent": "Permanent",
-  "settings.memory.management.status.archived": "Archived",
-  "settings.memory.management.badge.merged": "Merged",
-  "settings.memory.management.updatedAt": "Updated {time}",
-  "settings.memory.management.importance": "Importance {value}",
-  "settings.memory.management.archiveReason": "Archive reason: {reason}",
-  "settings.memory.management.selectAll": "Select all on this page",
-  "settings.memory.management.selectedCount": "{count} selected",
-  "settings.memory.management.archiveSelected": "Archive selected",
-  "settings.memory.management.archive.dialogTitle": "Archive the selected project memories?",
-  "settings.memory.management.archive.dialogDescription":
-    "This archives {count} memories. Archiving is a soft delete: they leave the injection surface of later turns and an auditable archive record is written.",
-  "settings.memory.management.archive.reasonLabel": "Archive reason (optional)",
-  "settings.memory.management.archive.reasonPlaceholder":
-    "e.g. superseded by a newer architecture decision",
-  "settings.memory.management.archive.confirm": "Archive",
-  "settings.memory.management.archive.toastArchived":
-    "Archived {count} memories. The change applies to later conversation turns.",
-  "settings.memory.management.archive.toastAlready": "{count} were already archived.",
-  "settings.memory.management.archive.toastFailed":
-    "{count} could not be archived (missing or already merged).",
-  "settings.memory.management.page.prev": "Previous page",
-  "settings.memory.management.page.next": "Next page",
-  "settings.memory.management.page.sizeLabel": "Entries per page",
-  "settings.memory.management.page.range": "Entries {start}–{end} of {total}",
-  "settings.memory.management.entry.expand": "Expand",
-  "settings.memory.management.entry.collapse": "Collapse",
-  "settings.memory.management.legacySwitchRetired":
-    "The legacy workspace memory switch was retired and turned off automatically; cross-session project memory is managed on this page.",
-  "settings.memory.management.category.PROJECT_RULES": "Project rules",
-  "settings.memory.management.category.ARCHITECTURE": "Architecture",
-  "settings.memory.management.category.CONSTRAINTS": "Constraints",
-  "settings.memory.management.category.CONFIG_VALUES": "Config values",
-  "settings.memory.management.category.NAMING": "Naming",
-  "settings.memory.management.category.ARCHITECTURE_DECISIONS": "Architecture decisions (legacy)",
-  "settings.memory.management.category.CONFIG_DEFAULTS": "Config defaults (legacy)",
-  "settings.memory.management.category.USER_PREFERENCES": "User preferences (legacy)",
-  "settings.memory.management.category.USER_DIRECTIVES": "User directives (legacy)",
-  "settings.memory.management.category.ENVIRONMENT": "Environment (legacy)",
-  "settings.memory.management.category.WORKFLOW_RULES": "Workflow rules (legacy)",
-  "settings.memory.management.category.KNOWN_ISSUES": "Known issues (legacy)",
   "settings.httpProxy": "HTTP Proxy",
   "settings.httpProxyDescription":
     "Route model, MCP, command-tool, and app renderer egress traffic through this proxy; system environment variables are not read. Leave blank and that traffic connects directly, while the embedded browser follows your system proxy settings. Restart the app to take effect.",
@@ -4792,16 +4658,6 @@ const enUS: Record<string, string> = {
   "chat.contextUsage.breakdown.toolPrompt": "Tool prompt",
   "chat.contextUsage.breakdown.systemTools": "System tools",
   "chat.contextUsage.breakdown.mcpTools": "MCP tools",
-  "chat.contextUsage.magicContext.title": "Magic Context budget",
-  "chat.contextUsage.magicContext.budget": "Protected budget",
-  "chat.contextUsage.magicContext.used": "Context used",
-  "chat.contextUsage.magicContext.compartments": "Compartments",
-  "chat.contextUsage.magicContext.dropped": "Dropped tags",
-  "chat.contextUsage.magicContext.cache": "Injected blocks",
-  "chat.contextUsage.magicContext.cacheHit": "cached",
-  "chat.contextUsage.magicContext.cacheMiss": "rebuilt",
-  "chat.contextUsage.magicContext.cacheSegment1": "System segment",
-  "chat.contextUsage.magicContext.cacheSegment2": "History segment",
   "tokenDebug.open": "Open token debug",
   "tokenDebug.column.tps": "TPS (tokens/s)",
   "tokenDebug.tpsDescription":
@@ -4925,15 +4781,9 @@ const enUS: Record<string, string> = {
   "chat.goal.planModeBlocked": "Goal is unavailable in Plan mode. Switch modes to continue.",
   "chat.plan.attachmentsBlocked":
     "The /plan shortcut supports text only for now. Remove attachments or context and try again.",
-  // /ctx-*：命令本身的输出来自服务端（与 CLI/TUI 逐字相同），这里只补桌面自己才有的
-  // 三种提示——命令被拒、回执没带文本、draft 还没有会话可作用。
-  "chat.ctx.rejected": "Magic Context command was rejected.",
-  "chat.ctx.noResponse": "Magic Context command returned no output.",
   // 编辑重发被 CLI 拒绝（restoreWarning / admission 竞态等）；rewind 可能已执行。
   "chat.edit.rejected":
     "Edit resend was rejected; session state may still be restoring. Retry or send a new message.",
-  "chat.ctx.sessionRequired":
-    "/ctx-* works on an existing conversation. Send a message first, then try again.",
   "chat.toolbar.mode.label": "Switch mode",
   // CUA composer entry button
   "chat.toolbar.computerUse.label": "Computer Use",

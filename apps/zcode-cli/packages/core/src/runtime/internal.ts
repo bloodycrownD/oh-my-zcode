@@ -54,8 +54,6 @@ import type { AgentRuntimeCoreMethods } from "./internal-methods.js";
 import type { AgentRuntimeTurnMethods } from "./internal-turn-methods.js";
 import type { AgentRuntimeHookMethods } from "./internal-hook-methods.js";
 import type { ProjectMemoryExtractionScheduler } from "./helpers/project-memory-extraction.js";
-import type { MagicContextTurnTransform } from "./helpers/magic-context-turn-transform.js";
-import type { MagicContextPromptSectionResolver } from "./helpers/magic-context-prompt-section.js";
 import type { WorkspaceHookRuntimeAdmissionPort } from "../hooks/workspace-hook-runtime-admission.js";
 
 export interface AgentRuntimeInternal
@@ -100,16 +98,6 @@ export interface AgentRuntimeInternal
   memoryRoot?: string;
   memoryIndexContent?: string;
   memoryExtractionScheduler?: ProjectMemoryExtractionScheduler;
-  /** Step 19b：缺席即 `features.magicContext` 关闭；turn-loop 只判空。 */
-  magicContextTurnTransform?: MagicContextTurnTransform;
-  /** Step 13（D1）：缺席即 `features.magicContext` 关闭或装配失败；context builder 只判空。 */
-  magicContextPromptSection?: MagicContextPromptSectionResolver;
-  /** Step 14：prompt-surface 分档描述求值器；缺席即不换档。 */
-  magicContextToolDescription?: (input: {
-    toolId: string;
-    fullDescription: string;
-    modelKey?: string;
-  }) => string;
   contextSourcePort?: ContextSourcePort;
   skillPort?: SkillPort;
   mcpPort?: McpPort;

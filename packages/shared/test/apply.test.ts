@@ -146,10 +146,6 @@ function buildAvailabilityState(): Record<string, unknown> {
       "sendQueuedNow",
       "pauseGoal",
       "resumeGoal",
-      "ctxStatus",
-      "ctxReduce",
-      "ctxExpand",
-      "ctxRecomp",
     ].map((key) => [key, { allowed: true }]),
   );
 }
@@ -166,7 +162,12 @@ function buildSnapshot(options: { rows?: readonly ConversationRow[] } = {}): Con
     availability: buildAvailabilityState(),
     inputRouting: { mode: "startNow" },
     meta: { title: "等价性测试", titleSource: "default" },
-    config: { provider: "test-provider", model: "test-model", thought: "off", followupMode: "queue" },
+    config: {
+      provider: "test-provider",
+      model: "test-model",
+      thought: "off",
+      followupMode: "queue",
+    },
     modelTransition: null,
     usage: {
       contextWindow: null,
@@ -192,7 +193,8 @@ function buildSnapshot(options: { rows?: readonly ConversationRow[] } = {}): Con
 /** state.updated 的 patch 键池：覆盖 statePatchSchema 除 rows/seq/logEpoch 外的全部合法键。 */
 const PATCH_BUILDERS: Record<string, (random: () => number, index: number) => unknown> = {
   revision: (random) => Math.floor(random() * 1_000),
-  control: (random, index) => buildControlState(index % 2 === 0 ? "running" : "completedSuccess", false),
+  control: (random, index) =>
+    buildControlState(index % 2 === 0 ? "running" : "completedSuccess", false),
   sharedContextImport: (random, index) => ({ title: `导入 ${index}` }),
   availability: () => buildAvailabilityState(),
   inputRouting: (random, index) => ({
@@ -338,7 +340,12 @@ function generateDeltaSequence(
     if (live.length === 0 || roll < 0.28) {
       raw = {
         op: "row.appended",
-        row: buildRawRow(nextRowId, `turn-${Math.floor(nextRowId / 4)}`, pick(random, ROW_KINDS), ""),
+        row: buildRawRow(
+          nextRowId,
+          `turn-${Math.floor(nextRowId / 4)}`,
+          pick(random, ROW_KINDS),
+          "",
+        ),
       };
       nextRowId += 1;
     } else if (roll < 0.45) {
@@ -366,7 +373,7 @@ function generateDeltaSequence(
         path: pickDeltaPath(random, target?.kind),
         append: `-${index}-`,
       };
-    } else if (roll < 0.80) {
+    } else if (roll < 0.8) {
       raw = { op: "state.updated", patch: buildPatch(random, index) };
     } else if (roll < 0.88) {
       // workflowRun.updated（G-3 补强）：已知 run 出partial header（键级合并路径），
@@ -408,7 +415,10 @@ function generateDeltaSequence(
     } else {
       const anchor = pick(random, live);
       // anchor+1 / anchor / anchor-1 三种落点：命中该行、命中更早行、以及什么都不删。
-      raw = { op: "row.removed", fromRowId: Math.max(0, anchor.rowId + 1 - Math.floor(random() * 3)) };
+      raw = {
+        op: "row.removed",
+        fromRowId: Math.max(0, anchor.rowId + 1 - Math.floor(random() * 3)),
+      };
     }
 
     // 构造必须过协议 schema：apply 内部不做校验，合法性由本层兜住。
@@ -431,7 +441,10 @@ function generateDeltaSequence(
 /**
  * 等价性裁判：逐条施加（每步都比）+ 整批施加，两条路径都必须与不可变版深相等。
  */
-function assertDeltasEquivalent(base: ConversationSnapshot, deltas: readonly ConversationDelta[]): void {
+function assertDeltasEquivalent(
+  base: ConversationSnapshot,
+  deltas: readonly ConversationDelta[],
+): void {
   const steps: ConversationSnapshot[] = [];
   let cursor = base;
   for (const delta of deltas) {
@@ -498,7 +511,10 @@ test("边界：removed 截断尾部后再 append", () => {
   });
   const deltas = [
     conversationDeltaSchema.parse({ op: "row.removed", fromRowId: 3 }),
-    conversationDeltaSchema.parse({ op: "row.appended", row: buildRawRow(9, "turn-1", "assistantText", "") }),
+    conversationDeltaSchema.parse({
+      op: "row.appended",
+      row: buildRawRow(9, "turn-1", "assistantText", ""),
+    }),
   ];
   assertDeltasEquivalent(base, deltas);
 
@@ -517,7 +533,10 @@ test("边界：removed 砍掉整条活跃分支后 firstRowId/totalCount 归零�
   });
   const deltas = [
     conversationDeltaSchema.parse({ op: "row.removed", fromRowId: 1 }),
-    conversationDeltaSchema.parse({ op: "row.appended", row: buildRawRow(7, "turn-1", "userInput", "") }),
+    conversationDeltaSchema.parse({
+      op: "row.appended",
+      row: buildRawRow(7, "turn-1", "userInput", ""),
+    }),
   ];
   assertDeltasEquivalent(base, deltas);
 
@@ -538,7 +557,10 @@ test("边界：state.updated 多帧累计 + 键级整体替换（绝不深合并
       op: "state.updated",
       patch: { revision: 11, inputRouting: { mode: "enqueue", reasonCode: "queue-busy" } },
     }),
-    conversationDeltaSchema.parse({ op: "state.updated", patch: { inputRouting: { mode: "startNow" } } }),
+    conversationDeltaSchema.parse({
+      op: "state.updated",
+      patch: { inputRouting: { mode: "startNow" } },
+    }),
     conversationDeltaSchema.parse({
       op: "state.updated",
       patch: { queue: { items: [], autoDrain: false, pauseReason: "stopped" } },
@@ -584,10 +606,7 @@ test("边界：同一 rowId 的连续 row.delta 按序拼接", () => {
   assert.equal(assistant?.kind === "assistantText" ? assistant.text : undefined, "甲乙丙");
   assert.equal(reasoning?.kind === "reasoning" ? reasoning.text : undefined, "思");
   assert.equal(toolCall?.kind === "toolCall" ? toolCall.inputText : undefined, "ls -la | wc -l");
-  assert.equal(
-    toolCall?.kind === "toolCall" ? toolCall.output?.text : undefined,
-    "out-1-out-2",
-  );
+  assert.equal(toolCall?.kind === "toolCall" ? toolCall.output?.text : undefined, "out-1-out-2");
   assert.equal(subagent?.kind === "subagent" ? subagent.summaryText : undefined, "摘要");
 });
 
@@ -633,11 +652,7 @@ test("隔离边界：createMutableConversationSnapshotAccumulator 不修改传�
 
   const deltas = generateDeltaSequence(7, 24, base);
   applyConversationDeltasMutable(accumulator, deltas);
-  assert.deepStrictEqual(
-    base,
-    before,
-    "整批施加后传入的已发布快照仍必须逐字节不变",
-  );
+  assert.deepStrictEqual(base, before, "整批施加后传入的已发布快照仍必须逐字节不变");
 });
 
 test("C1 不变量：statePatchSchema 键集合不含 rows / seq / logEpoch", () => {

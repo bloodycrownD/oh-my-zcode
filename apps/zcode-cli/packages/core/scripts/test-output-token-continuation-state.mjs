@@ -2,9 +2,9 @@
 /**
  * Step 6 / phase-continuation-input —— 输出续写的 turn 请求状态不变量。
  *
- * magic-context-trim-integrity 规格的问题二：core 的输出续写路径不得把 transform
- * 折叠后的请求条目写回 `state.turnRequestState.entries`（原 turn-model-step.ts:574）。
- * 写回会让下一次迭代以「折叠产物 + 追加条目」作为 transform 输入，位置整体前移后
+ * 回归：core 的输出续写路径不得把请求转换后的条目写回
+ * `state.turnRequestState.entries`（原 turn-model-step.ts:574）。
+ * 写回会让下一次迭代以「转换产物 + 追加条目」作为输入，位置整体前移后
  * tag 按位置字符串错位重绑，工具调用与结果的配对被打断，模型拒收请求。
  *
  * 本文件用最小 fake runtime 直接驱动 `runModelBackedTurnStep` 的续写分支，钉住三条
@@ -47,7 +47,11 @@ const { createRuntimeUserEntry } = await import(
 );
 
 const SESSION_ID = "ses_output_token_continuation_state";
-const TRACE = { traceId: "trace-output-token-continuation", spanId: "span-fixture", turnId: "turn-fixture" };
+const TRACE = {
+  traceId: "trace-output-token-continuation",
+  spanId: "span-fixture",
+  turnId: "turn-fixture",
+};
 const MODEL = {
   providerId: "provider-fixture",
   modelId: "model-fixture",
@@ -84,7 +88,12 @@ function createFakeRuntime({ modelResult }) {
     persistPart: async (part) => {
       calls.persistPart.push(part);
     },
-    createEvent: (type, payload) => ({ type, payload, timestamp: new Date(), sessionId: SESSION_ID }),
+    createEvent: (type, payload) => ({
+      type,
+      payload,
+      timestamp: new Date(),
+      sessionId: SESSION_ID,
+    }),
     appendEvent: async () => {},
     runModelTextRequest: async () => modelResult,
     extractToolCallsFromResult: (result) => result.toolCalls ?? [],
@@ -95,7 +104,13 @@ function createFakeRuntime({ modelResult }) {
 /** 预驱动状态机到 AwaitingModelResponse（须知 a），并构造 RegularTurnLoopState。 */
 function createState({ entries, modelResult }) {
   const runtime = createFakeRuntime({ modelResult });
-  let turnMachine = TurnMachineImpl.create(SESSION_ID, 1, "fixture-input", "trace-fixture", "turn-fixture");
+  let turnMachine = TurnMachineImpl.create(
+    SESSION_ID,
+    1,
+    "fixture-input",
+    "trace-fixture",
+    "turn-fixture",
+  );
   turnMachine = new TurnMachineImpl(turnMachine.start());
   turnMachine = new TurnMachineImpl(
     turnMachine.startModelRequest(`${MODEL.providerId}/${MODEL.modelId}`, []),
@@ -249,10 +264,7 @@ test("T-C2: 调用前的每个条目（含 request-only 附件）在续写后逐
     "request-only 附件条目必须以同一引用保留在 entries 里（不因删除写回而丢失）",
   );
   assert.equal(attachment.content, "REQUEST-ONLY-ATTACHMENT-MARKER", "附件内容不被改写");
-  assert.ok(
-    state.modelResponse.length > 0,
-    "夹具前置确认：本用例的部分输出非空（空输出走 T-C5）",
-  );
+  assert.ok(state.modelResponse.length > 0, "夹具前置确认：本用例的部分输出非空（空输出走 T-C5）");
 });
 
 // ── T-C5 ────────────────────────────────────────────────────────────────────

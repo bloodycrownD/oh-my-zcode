@@ -40,7 +40,7 @@ export { trajectoryCallKey, trajectoryInputRowKey };
 /**
  * 非真实用户输入的消息前缀（判定前先剥 `§N§` 标签并 trimStart）。
  * 前三项对齐 conversation-message-projection-policy.ts:45-46 的既有启发式；
- * 后三项是 Magic Context 的注入包裹形态（`<session-history>` / `<project-memory>` /
+ * 后三项是旧版上下文工具的注入包裹形态（`<session-history>` / `<project-memory>` /
  * `<new-compartments>`）——它们在 wire 上是 role=user，但不是用户主动输入。
  */
 const NON_USER_INPUT_PREFIXES = [
@@ -52,7 +52,7 @@ const NON_USER_INPUT_PREFIXES = [
   "<new-compartment",
 ] as const;
 
-/** Magic Context 给每条消息加的 `§N§` 标签前缀（回复文本以它开头）。 */
+/** 旧版上下文工具给每条消息加的 `§N§` 标签前缀（回复文本以它开头）。 */
 const TRAJECTORY_TAG_PREFIX_PATTERN = /^§\d+§\s*/u;
 
 /** 只剩占位符的 user 消息（内容已被上下文清理带走）不算真实用户输入。 */

@@ -1,6 +1,6 @@
 // 轨迹 wire 占位行分类器（spec B-4 / B10，纯逻辑、零 React、零 `@/` 别名）。
 //
-// wire 上的「空占位行」是 Magic Context 清理后的残留形态：
+// wire 上的「空占位行」是旧版上下文工具清理后的残留形态：
 // `[dropped §N§]` / `[dropped]` / `[truncated §N§]` / `[cleared]` / 只剩 `§N§` 标记 / 空 parts。
 // 它们占住消息条数与角色列，却不承载任何可读内容，轨迹面板展开回合时默认隐藏。
 // system/user 角色永不隐藏：`<system-reminder>` 等注入在 wire 上是 role=user，
@@ -19,7 +19,7 @@ const NEVER_HIDDEN_ROLES: ReadonlySet<string> = new Set(["system", "user"]);
 
 /**
  * 占位符全文模式：整段文本只由以下标记与空白组成才算空占位。
- * 与 magic-context 的 `isMarkerOnlyText`（strip-content.ts:15）同源，额外补
+ * 与旧版上下文工具的 `isMarkerOnlyText`（strip-content.ts:15）同源，额外补
  * `[truncated §N§]`（旧版预览形态，历史记录里仍可能存在）与 bare `[truncated]`。
  */
 const PLACEHOLDER_ONLY_PATTERN =

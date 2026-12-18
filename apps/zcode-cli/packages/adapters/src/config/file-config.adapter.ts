@@ -7,10 +7,6 @@ import { basename, dirname, join, resolve } from "node:path";
 import type { PromptLanguage, RuntimeConfigPatch, UiLocale } from "@zcode/contracts";
 import { z } from "zod";
 import {
-  type MagicContextPatchResult,
-  writeMagicContextToConfigFile,
-} from "./magic-context-file-config.js";
-import {
   CANONICAL_CUA_PLUGIN_ID,
   canonicalizePluginId,
   LEGACY_CUA_PLUGIN_ID,
@@ -39,16 +35,12 @@ export interface UiLocalePatchResult {
 /**
  * FORK（prompt-language-option）：`promptLanguage` 顶层字段写盘的结果。
  *
- * 与 `MagicContextPatchResult` 同一形态：写盘层只回报「写到了哪里 + 写了什么」，
- * effective 回显由协议层统一负责（见 magic-context-config.ts 的注释）。
+ * 写盘层只回报「写到了哪里 + 写了什么」，effective 回显由协议层统一负责。
  */
 export interface PromptLanguagePatchResult {
   path: string;
   promptLanguage: PromptLanguage;
 }
-
-// FORK（S23 / D-12）：实现搬进 magic-context-file-config.ts，这里只转出结果类型。
-export type { MagicContextPatchResult };
 
 export interface PluginEnabledPatchResult {
   enabled: boolean;
@@ -263,24 +255,6 @@ export async function updatePromptLanguageInFileConfig(
     path: resolvedPath,
     promptLanguage,
   };
-}
-
-/**
- * FORK（S23 / D-12）：把整个 `magicContext` 参数域写进用户级 config.json 顶层。
- *
- * 实现与判据（整域替换、幂等短路、保留其余顶层键）见 magic-context-file-config.ts；
- * 这里只做接线，把本文件既有的 IO 私有件作为端口注入，保证写盘语义只有一份。
- */
-export async function updateMagicContextInFileConfig(
-  filePath: string,
-  config: unknown,
-): Promise<MagicContextPatchResult> {
-  return writeMagicContextToConfigFile(filePath, config, {
-    atomicWriteJson,
-    isRecord,
-    readJsonConfigFileOrEmpty,
-    resolvePath,
-  });
 }
 
 /**

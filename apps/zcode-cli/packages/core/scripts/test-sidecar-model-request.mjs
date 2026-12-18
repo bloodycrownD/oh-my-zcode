@@ -8,7 +8,7 @@
  * 而是把更名之前一直只靠注释担保的那条链路钉死：
  *
  *   `SidecarModelCallOptions.preserveProviderStreamBoundaries: true`（包内字面量硬约束）
- *     → bootstrap `magic-context-historian.ts` 原样透传
+ *     → 调用方原样透传
  *       → core 原语把它放进 model invocation context
  *         → provider 适配层因此发出 `compact_stream_boundary` 事件
  *           → **本文件**在这里消费这些事件，决定 content block 到底提交了没有
@@ -23,7 +23,7 @@
  * （`compact_stream_boundary` 的五个成员 + text/finish 成员）。fake Model 直接
  * yield 事件序列，不碰真实 provider。
  *
- * 与 `packages/bootstrap/scripts/test-magic-context-historian.mjs` 共用同一个
+ * 与其他 dist 依赖测试共用同一个
  * resolve 钩子：`@zcode/shared` / `@zcode/model-option-map` 的包入口发布的是原始
  * TypeScript，裸 `node` 无法处理。钩子把它们改指到同布局的编译产物。
  *
@@ -202,8 +202,8 @@ function call(model, request = {}, logger = NOOP_LOGGER) {
     request: {
       messages: MESSAGES,
       traceContext: createRootTraceContext(),
-      // 与 historian 的接线面一致：唯一能让 adapter 发出 `compact_stream_boundary`
-      // 的那一位。historian 侧的传递链由 test-magic-context-historian.mjs 断言。
+      // 与调用方的接线面一致：唯一能让 adapter 发出 `compact_stream_boundary`
+      // 的那一位。
       preserveProviderStreamBoundaries: true,
       ...request,
     },

@@ -39,7 +39,7 @@
  * - 被测代码零打桩：core/bootstrap 一律按 dist 文件路径加载真实模块（见下）。
  *
  * ============================================================================
- * dist 前置（registerHooks，同 test-magic-context-turn-transform.mjs 手法）
+ * dist 前置（registerHooks，手法见下）
  * ============================================================================
  *
  * @zcode/shared / @zcode/model-option-map / @zcode/provider / @zcode/provider-node 的包入口

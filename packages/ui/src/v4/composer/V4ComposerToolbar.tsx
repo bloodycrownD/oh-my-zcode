@@ -18,15 +18,12 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BUILTIN_MODEL_PROVIDER_IDS,
-
-
   TID_V4_MODEL_CONFIG,
   TID_V4_COMPOSER_INPUT,
   ZCODE_AGENT_PROVIDER,
   type ProviderFamilyConnectionSelection,
   type ProviderFamilyConnectionSelectionSettings,
   type ProviderFamilyDomain,
-
   type ZCodeConfigOption,
   type ZCodeProvider,
 } from "@zcode/shared";
@@ -62,9 +59,7 @@ import { useShortcutCommandLabel } from "@/shortcuts/useShortcutBindings.js";
 import { logger } from "@/logger.js";
 import { decodeCustomModelValue, encodeCustomModelValue } from "@/lib/zcodeCustomModelValue.js";
 import { buildRegistryModelSelectGroups } from "@/lib/modelSelectionGroups.js";
-import {
-  type SidebarUsageCodingPlanSourceId,
-} from "@/lib/sidebarUsageCodingPlanProviderPreference.js";
+import { type SidebarUsageCodingPlanSourceId } from "@/lib/sidebarUsageCodingPlanProviderPreference.js";
 import {
   resolveDraftDisplayedConfig,
   resolveDraftModelThoughtOption,
@@ -132,7 +127,6 @@ function resolveFamilyForPlanProviderId(providerId: string | null | undefined): 
       return null;
   }
 }
-
 
 export interface V4ComposerToolbarProps {
   workspacePath: string;
@@ -253,9 +247,9 @@ function V4ComposerModelControlsImpl({
   );
 
   // FORK（D-4）：连接方式选择随订阅面整删，恒为无连接形态。
-// FORK（D-4）：账号访问判定、Start Plan 余额、团队套餐产品目录、团队 usage source、
+  // FORK（D-4）：账号访问判定、Start Plan 余额、团队套餐产品目录、团队 usage source、
   // Coding Plan 权益与个人额度余额全部随订阅面整删。context 区只保留通用用量
-  // （contextWindow / magicContext / taskUsage），由 ChatContextUsage 继续渲染。
+  // （contextWindow / taskUsage），由 ChatContextUsage 继续渲染。
   const contextCodingPlanUsageSelectedSourceId: SidebarUsageCodingPlanSourceId | undefined =
     undefined;
   const handleUsageClick = useCallback(
@@ -263,7 +257,7 @@ function V4ComposerModelControlsImpl({
     [contextCodingPlanUsageSelectedSourceId, handleOpenUsageDetails],
   );
   // FORK（D-4）：Coding Plan 剩余额度区随订阅面整删，恒 undefined；
-  // ChatContextUsage 的 contextWindow / magicContext / taskUsage 通用区不受影响。
+  // ChatContextUsage 的 contextWindow / taskUsage 通用区不受影响。
 
   // 高频交互排障只走 debug，避免生产日志量随每次选择增长。
   useEffect(() => {
@@ -559,7 +553,6 @@ function V4ComposerModelControlsImpl({
       />
       <ChatContextUsage
         taskUsage={taskUsage}
-        magicContext={usage?.magicContext ?? null}
         selectedProvider={displayProvider}
         intl={intl}
         locale={locale}

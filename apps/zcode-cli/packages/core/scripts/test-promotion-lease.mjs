@@ -20,8 +20,7 @@
  *     的分界真实存在，idle-only 的严格性是显式选择而非巧合。
  *
  * 运行方式：`npx tsx --test scripts/test-promotion-lease.mjs`
- * （必须 tsx：被测模块是 TypeScript 源码，与同目录 ctx-tool-descriptions /
- *  subagent-sync-dispatch 测试同范式；core 是逐脚本约定，已挂
+ * （必须 tsx：被测模块是 TypeScript 源码，与同目录 subagent-sync-dispatch 等测试同范式；core 是逐脚本约定，已挂
  *  `test:promotion-lease` script）。
  */
 

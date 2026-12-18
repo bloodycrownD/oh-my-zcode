@@ -2031,134 +2031,6 @@ const zhCN: Record<string, string> = {
   "settings.nativeSearchEnhancements": "增强 Find 和 Grep",
   "settings.nativeSearchEnhancementsDescription":
     "在新建会话或应用重启后恢复的会话中使用增强 Find 和 Grep。当前会话保持现有设置；Windows 的 Find 保持不变。",
-  // FORK（magic-context-memory-management / Step 8）：分区语义切换为跨会话「项目记忆」。
-  "settings.memory": "项目记忆",
-  // FORK（Step 29 / D-12）：magic-context 参数域设置分区。
-  "settings.context.title": "上下文管理",
-  "settings.context.description":
-    "上下文管理（magic-context）负责在每轮请求前裁剪、折叠并分舱会话历史。修改会自动保存，并立即对正在运行的会话生效，无需重启。",
-  "settings.context.noWorkspace": "请先打开一个工作区，再配置上下文管理。",
-  "settings.context.loadFailed": "读取上下文管理配置失败。",
-  "settings.context.saveFailed": "自动保存上下文管理配置失败，已还原为上次保存的值。",
-  "settings.context.autosave.pending": "待自动保存…",
-  "settings.context.autosave.saved": "已自动保存",
-  "settings.context.enabled.label": "启用上下文管理",
-  "settings.context.enabled.description":
-    "关闭后 transform 直通原始消息，不做任何预算管理与历史折叠；其余参数在重新开启前不生效。",
-  "settings.context.executeThreshold.label": "执行阈值",
-  "settings.context.executeThreshold.description":
-    "上下文占用达到该百分比时，强制执行已排队的上下文操作。这不是压缩起点：体积触发的折叠在占用很低时也会发生，本阈值只决定已排队的操作何时被强制落地。越高越晚执行，留给输出与突发增长的空间越小；输入框会自行限死在 schema 允许的区间内。",
-  "settings.context.executeThresholdTokens.label": "执行阈值（Token 覆盖）",
-  "settings.context.executeThresholdTokens.description":
-    "按绝对 Token 数覆盖上面的百分比阈值，留空表示不覆盖。仅用于同一台机器上模型上下文窗口差异很大的场景。",
-  "settings.context.executeThresholdTokens.placeholder": "不覆盖",
-  "settings.context.protectedTokens.label": "受保护 Token 下限",
-  "settings.context.protectedTokens.description":
-    "自动回收不会把上下文压到这条线以下，用于保住最近若干轮对话。留空表示不额外保护。",
-  "settings.context.protectedTokens.placeholder": "不额外保护",
-  "settings.context.historyBudget.label": "历史预算占比",
-  "settings.context.historyBudget.description":
-    "会话历史块占「可用上下文 × 执行阈值」的比例。上下文占用的稳态水平主要由这项预算决定：默认 0.15 时约占三成，调到 0.30 约四成、0.50 逼近五成（精确值还受基线、分舱与保护尾夹取影响，以实测为准）。可调范围 0.05–0.5；占比越大留给工具输出与分舱的空间越小。",
-  "settings.context.cacheTtl.label": "前缀缓存有效期",
-  "settings.context.cacheTtl.description":
-    "假定服务端前缀缓存仍然有效的时长，例如 5m、1h；填 never 表示不做有效期假设。",
-  "settings.context.historianModel.label": "折叠模型",
-  "settings.context.historianModel.description":
-    "运行上下文分舱折叠（historian）的旁路模型，格式为 provider/model。默认继承会话当前生效的模型；也可指定一个便宜的小模型，或显式关闭分舱折叠。继承时折叠请求按会话模型的用量计费。",
-  "settings.context.historianModel.select": "选择模型",
-  "settings.context.historianModel.inherit": "继承会话模型（默认）",
-  "settings.context.historianModel.clear": "关闭分舱折叠",
-  "settings.context.historianModel.missingHint":
-    "折叠模型默认继承会话当前生效的模型，无需额外配置，分舱折叠不会因「未配置」而关闭，折叠请求按该模型的用量计费。如需改用固定模型，在此选择；如完全不需要分舱折叠，选择「关闭分舱折叠」。",
-  "settings.context.smartDrops.label": "智能丢弃",
-  "settings.context.smartDrops.description":
-    "在已有的执行期自动丢弃之上，额外回收可证明已被取代的工具输出。实验特性，默认关闭；关闭时输出与仅按位置回收完全一致。",
-  "settings.context.failClosedBlocking.label": "故障时阻断请求",
-  "settings.context.failClosedBlocking.description":
-    "上下文管理无法工作时（存储打开失败、schema 不匹配）直接阻断请求并给出可恢复的错误，而不是静默降级为原样透传。",
-  // FORK（Step 11 / bugfix-batch-20261011）：E 组白名单扩字段的设置面文案。
-  "settings.context.memoryEnabled.label": "跨会话项目记忆",
-  "settings.context.memoryEnabled.description":
-    "开启后，会话中沉淀的项目事实会写入记忆库，在后续会话与 ctx_search 检索中对所有 agent 可见，模型也可用 ctx_memory 主动钉入记忆。关闭后记忆读写与相关指引全部退场；上下文回收（折叠、分舱、ctx_reduce/ctx_expand）不受影响。",
-  "settings.context.promptSurface.label": "提示词面预设",
-  "settings.context.promptSurface.description":
-    "选择 Magic Context 面向 agent 的提示词面完整度：完整版使用完整工具描述，紧凑版使用精简描述、更省 token。",
-  "settings.context.promptSurface.full": "完整版",
-  "settings.context.promptSurface.light": "紧凑版",
-  "settings.context.promptSurfaceGuidancePath.label": "指导段覆盖文件",
-  "settings.context.promptSurfaceGuidancePath.description":
-    "指向一个包含完整指导段文本的文件，读取后替代内置指导段。留空表示使用内置指导段。",
-  "settings.context.promptSurfaceGuidancePath.placeholder": "未配置",
-  // FORK（Step 14 / bugfix-batch-20261011）：per-model prompt-surface 路由的只读呈现。
-  // 刻意不建编辑入口（与 execute_threshold per-model 分支同款先例）；目的是让已配置的
-  // 覆盖可见，而不是继续隐形。
-  "settings.context.promptSurfaceOverrides.label": "按模型覆盖",
-  "settings.context.promptSurfaceOverrides.description":
-    "来自 config.json 的按模型 prompt-surface 路由与工具描述覆盖。此处只读呈现：本页没有按模型编辑入口，从这里保存会原样保留它们。",
-  "settings.context.promptSurfaceOverrides.models": "模型路由：",
-  "settings.context.promptSurfaceOverrides.toolDescriptions": "工具描述：",
-  "settings.context.muralEnabled.label": "实验性记忆画布",
-  "settings.context.muralEnabled.description":
-    "开启后，未装入上下文预算的项目记忆会渲染成一张确定性的图片随提示词下发（还需当轮模型支持图片输入，否则不渲染）。实验特性，默认关闭。",
-  // FORK（magic-context-memory-management / Step 8）：原生「工作区记忆」viewer 与开关
-  // 退场（内存测试文件与设置页入口一并删除），「记忆」分区改挂 magic-context 跨会话
-  // 项目记忆管理面板：分类/状态徽章、计数汇总、批量废弃（软删除）。
-  "settings.memory.management.noWorkspace": "请先打开一个工作区，再管理项目记忆。",
-  "settings.memory.management.description":
-    "管理本机 CLI 保存的跨会话项目记忆（远程工作区时同样管理本机数据）。废弃是软删除：记忆会从后续对话的注入面移除，并保留可审计的废弃记录。",
-  "settings.memory.management.loading": "正在加载项目记忆…",
-  "settings.memory.management.loadFailed": "读取项目记忆失败",
-  "settings.memory.management.empty": "该项目暂无项目记忆。",
-  "settings.memory.management.unsupported": "当前 CLI 版本不支持项目记忆管理，请升级 CLI 后重试。",
-  "settings.memory.management.unavailable.disabled":
-    "跨会话项目记忆未启用，可在「上下文管理」分区开启后重试。",
-  "settings.memory.management.unavailable.unavailable": "本机记忆库暂不可用，请稍后重试。",
-  "settings.memory.management.counts.total": "全部 {count}",
-  "settings.memory.management.counts.active": "活跃 {count}",
-  "settings.memory.management.counts.permanent": "长期 {count}",
-  "settings.memory.management.counts.archived": "已归档 {count}",
-  "settings.memory.management.counts.merged": "已合并 {count}",
-  "settings.memory.management.filter.all": "全部分类",
-  "settings.memory.management.status.active": "活跃",
-  "settings.memory.management.status.permanent": "长期",
-  "settings.memory.management.status.archived": "已归档",
-  "settings.memory.management.badge.merged": "已合并",
-  "settings.memory.management.updatedAt": "更新于 {time}",
-  "settings.memory.management.importance": "重要度 {value}",
-  "settings.memory.management.archiveReason": "废弃原因：{reason}",
-  "settings.memory.management.selectAll": "全选本页",
-  "settings.memory.management.selectedCount": "已选 {count} 条",
-  "settings.memory.management.archiveSelected": "废弃选中",
-  "settings.memory.management.archive.dialogTitle": "废弃选中的项目记忆？",
-  "settings.memory.management.archive.dialogDescription":
-    "将废弃 {count} 条记忆。废弃是软删除：它们会从后续对话的注入面移除，并写入一条可审计的废弃记录。",
-  "settings.memory.management.archive.reasonLabel": "废弃原因（可选）",
-  "settings.memory.management.archive.reasonPlaceholder": "例如：已被新的架构决策取代",
-  "settings.memory.management.archive.confirm": "废弃",
-  "settings.memory.management.archive.toastArchived":
-    "已废弃 {count} 条记忆，将在后续对话轮次生效。",
-  "settings.memory.management.archive.toastAlready": "{count} 条此前已废弃。",
-  "settings.memory.management.archive.toastFailed": "{count} 条未能废弃（不存在或已被合并）。",
-  "settings.memory.management.page.prev": "上一页",
-  "settings.memory.management.page.next": "下一页",
-  "settings.memory.management.page.sizeLabel": "每页条数",
-  "settings.memory.management.page.range": "第 {start}–{end} 条，共 {total} 条",
-  "settings.memory.management.entry.expand": "展开",
-  "settings.memory.management.entry.collapse": "收起",
-  "settings.memory.management.legacySwitchRetired":
-    "原生「工作区记忆」开关已停用并自动关闭；跨会话项目记忆改由本页管理。",
-  "settings.memory.management.category.PROJECT_RULES": "项目规则",
-  "settings.memory.management.category.ARCHITECTURE": "架构",
-  "settings.memory.management.category.CONSTRAINTS": "约束",
-  "settings.memory.management.category.CONFIG_VALUES": "配置值",
-  "settings.memory.management.category.NAMING": "命名",
-  "settings.memory.management.category.ARCHITECTURE_DECISIONS": "架构决策（旧分类）",
-  "settings.memory.management.category.CONFIG_DEFAULTS": "配置默认值（旧分类）",
-  "settings.memory.management.category.USER_PREFERENCES": "用户偏好（旧分类）",
-  "settings.memory.management.category.USER_DIRECTIVES": "用户指示（旧分类）",
-  "settings.memory.management.category.ENVIRONMENT": "环境（旧分类）",
-  "settings.memory.management.category.WORKFLOW_RULES": "工作流规则（旧分类）",
-  "settings.memory.management.category.KNOWN_ISSUES": "已知问题（旧分类）",
   "settings.httpProxy": "HTTP 代理",
   "settings.httpProxyDescription":
     "模型、MCP、命令工具与应用渲染层的出口流量将经此代理，不读取系统环境变量。留空时这些流量直连，内置浏览器则跟随系统代理设置。修改后需重启应用生效。",
@@ -4484,16 +4356,6 @@ const zhCN: Record<string, string> = {
   "chat.contextUsage.breakdown.toolPrompt": "工具提示词",
   "chat.contextUsage.breakdown.systemTools": "系统工具",
   "chat.contextUsage.breakdown.mcpTools": "MCP 工具",
-  "chat.contextUsage.magicContext.title": "Magic Context 预算",
-  "chat.contextUsage.magicContext.budget": "受保护预算",
-  "chat.contextUsage.magicContext.used": "上下文已用",
-  "chat.contextUsage.magicContext.compartments": "压缩分区",
-  "chat.contextUsage.magicContext.dropped": "已丢弃标签",
-  "chat.contextUsage.magicContext.cache": "注入块缓存",
-  "chat.contextUsage.magicContext.cacheHit": "命中",
-  "chat.contextUsage.magicContext.cacheMiss": "重建",
-  "chat.contextUsage.magicContext.cacheSegment1": "系统段",
-  "chat.contextUsage.magicContext.cacheSegment2": "历史段",
   "tokenDebug.open": "打开 Token 调试",
   "tokenDebug.column.tps": "TPS (tokens/s)",
   "tokenDebug.tpsDescription": "Output tokens ÷ 首个输出 token 到请求结束的秒数",
@@ -4618,11 +4480,6 @@ const zhCN: Record<string, string> = {
   "chat.goal.runningBlocked": "请结束任务后设定目标。",
   "chat.goal.planModeBlocked": "Goal 无法在 Plan 模式下使用，请切换模式。",
   "chat.plan.attachmentsBlocked": "首版 /plan 仅支持纯文本，请移除附件或上下文后重试。",
-  // /ctx-*：命令本身的输出来自服务端（与 CLI/TUI 逐字相同），这里只补桌面自己才有的
-  // 三种提示——命令被拒、回执没带文本、draft 还没有会话可作用。
-  "chat.ctx.rejected": "Magic Context 命令被拒绝。",
-  "chat.ctx.noResponse": "Magic Context 命令没有返回输出。",
-  "chat.ctx.sessionRequired": "/ctx-* 需要一个已存在的会话，请先发送一条消息再试。",
   // 编辑重发被 CLI 拒绝（restoreWarning / admission 竞态等）；rewind 可能已执行。
   "chat.edit.rejected": "编辑重发被拒绝，会话状态可能未恢复完成，请重试或新发一条消息。",
   "chat.toolbar.mode.label": "切换模式",
