@@ -83,7 +83,14 @@ export function buildHistorySummary(
       ...(glob !== undefined ? { glob } : {}),
     };
   }
-  if (action === "read" || action === "list" || action === "glob") {
+  if (action === "glob") {
+    return {
+      kind: "glob",
+      ...(pattern !== undefined ? { pattern } : {}),
+      path: path ?? "/",
+    };
+  }
+  if (action === "read" || action === "list") {
     const resolvedPath = path ?? (action === "read" ? undefined : "/");
     return { kind: "path", ...(resolvedPath !== undefined ? { path: resolvedPath } : {}) };
   }

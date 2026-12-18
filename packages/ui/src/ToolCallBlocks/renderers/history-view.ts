@@ -282,6 +282,7 @@ export function buildHistoryCardView(input: unknown, output: unknown): HistoryCa
     text,
     parsedInput.action,
     readGrepModeHint(parsedInput.param),
+    readNonNegativeInteger(parsedInput.param.offset) ?? 0,
   );
   const action = parsed.action ?? parsedInput.action;
   let summary = buildHistorySummary(action, parsedInput.param);

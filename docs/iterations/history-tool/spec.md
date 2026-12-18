@@ -273,6 +273,6 @@ docs/iterations/history-tool/spec.md
 - **移除范围**：删除 ReadSessionContext 的契约、core 实现、handler、专属测试与脚本登记，不留开关、不留别名、不留兜底；只删工具，不改用户已有会话数据的存储内容。
 - **保留复用文件**：History 复用的 `core/src/session-context/` 下 `active-branch.ts`、`history-*.ts`、`parts.ts`、`utils.ts`、`history-types.ts`，以及 `agent/session-history-hydrator.ts` 的 `activeSessionMessages`（另有其他调用方）必须保留；`transcript-assembly.ts` 只被 `read-session-context.ts` 引用，随它一起删除。
 - **权限与 workflow actor**：权限名 `session.context.read` 只存在于 ReadSessionContext 的 handler，随文件删除；History 沿用第一轮已定的权限与元数据，本轮不改。workflow actor 禁用名单以 `HISTORY_TOOL_NAME` 取代 `READ_SESSION_CONTEXT_TOOL_NAME`。
-- **`#sess_` 提醒**：检测、附件 source 名 `referenced_session_context`、注入点均不变，只把文案改为指向 History——会话目录是 `/sessions/<sessionId>/`（当前会话是 `/self`），列目录用 `list`，按关键词找用 `grep`（`pattern` 是正则、`-i` 不区分大小写、`-n` 带行号），读某条消息用 `read`；用简短关键词而不是自然语言问句；返回超限会有 `truncated` 与 `nextOffset`。
+- **`#sess_` 提醒**：检测、附件 source 名 `referenced_session_context`、注入点均不变，只把文案改为指向 History——顶层会话目录是 `/sessions/<sessionId>/`，子会话与 fork 嵌套在父会话的 `children/<sessionId>/`、`forks/<sessionId>/` 下（不能直接用 `/sessions/<子会话 id>/` 直达，可用 `list`/`glob` 定位），当前会话是 `/self`（不随嵌套层级变化），列目录用 `list`，按关键词找用 `grep`（`pattern` 是正则、`-i` 不区分大小写、`-n` 带行号），读某条消息用 `read`；用简短关键词而不是自然语言问句；返回超限会有 `truncated` 与 `nextOffset`。
 - **UI**：新增 History 专用卡片（family `"history"`）；旧名 `ReadSessionContext` 也映射到 `history` family，由同一个卡片渲染，卡片内部把旧记录的输入/输出转成新展示结构；旧组件文件与旧文案键删除。
 - **文档收尾**：`docs/iterations/session-context-raw-search/spec.md` 文首标注该工具已于 2026-12-18 被 History 取代并移除。

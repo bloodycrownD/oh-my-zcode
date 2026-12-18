@@ -4,6 +4,7 @@ export type HistoryLegacyStrategy = "relevant" | "handoff";
 
 export type HistoryCardSummary =
   | { kind: "path"; path?: string }
+  | { kind: "glob"; pattern?: string; path?: string }
   | { kind: "grep"; pattern?: string; path?: string; glob?: string }
   | {
       kind: "session";

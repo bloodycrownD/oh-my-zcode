@@ -2150,9 +2150,13 @@ test("提醒文案指向 History 虚拟路径与关键词检索语义", () => {
   assert.ok(reminder);
   assert.ok(reminder.includes("sess_b8505f26-4dc2-4d85-9937-7e5367789a92"));
   assert.match(reminder, /History/);
-  assert.match(reminder, /\/sessions\/<sessionId>\//);
-  assert.match(reminder, /\/self/);
+  assert.match(reminder, /Top-level session files live under \/sessions\/<sessionId>\//);
+  assert.match(reminder, /nested child and fork sessions are not directly under \/sessions\//);
+  assert.match(reminder, /\/children\/<sessionId>\//);
+  assert.match(reminder, /\/forks\/<sessionId>\//);
+  assert.match(reminder, /\/self regardless of nesting/);
   assert.match(reminder, /\blist\b/);
+  assert.match(reminder, /\bglob\b/);
   assert.match(reminder, /\bgrep\b/);
   assert.match(reminder, /\bread\b/);
   assert.match(reminder, /regular expression/i);

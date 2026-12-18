@@ -119,6 +119,14 @@ export function buildHistorySummaryDisplay(
       ? { primaryText: summary.path, primaryMono: true }
       : { primaryText: fallback, primaryMono: false };
   }
+  if (summary.kind === "glob") {
+    return {
+      ...(summary.pattern !== undefined
+        ? { primaryText: summary.pattern, primaryMono: true }
+        : { primaryText: fallback, primaryMono: false }),
+      ...(summary.path !== undefined ? { secondaryPath: summary.path } : {}),
+    };
+  }
   if (summary.kind === "grep") {
     const base: HistorySummaryDisplay =
       summary.pattern !== undefined

@@ -41,10 +41,12 @@ const FAILURE_PATTERN = /^History (read|list|glob|grep) (failed|not found): ([\s
 const READ_HEADER_PATTERN =
   /^History read (.*) \((?:lines (\d+)-(\d+) of (\d+)|no lines at offset (\d+) of (\d+))\)$/u;
 const EMPTY_LIST_PATTERN = /^No entries \(total: (\d+)\)\.$/u;
-const NUMBERED_MATCH_PATTERN = /^(\/.*?):(\d+): ([\s\S]*)$/u;
-const NUMBERED_CONTEXT_PATTERN = /^(\/.*?)-(\d+)- ([\s\S]*)$/u;
-const PLAIN_MATCH_PATTERN = /^(\/.*?): ([\s\S]*)$/u;
-const PLAIN_CONTEXT_PATTERN = /^(\/.*?)- ([\s\S]*)$/u;
+// 虚拟路径段只含 [A-Za-z0-9._/-]（见 core history-path），不含空白与冒号；
+// 用它截断路径，避免正文里的 ": " / ":数字: " / "-数字- " 把路径切错或把上下文误判为匹配行。
+const NUMBERED_MATCH_PATTERN = /^(\/[^\s:]+):(\d+): ([\s\S]*)$/u;
+const NUMBERED_CONTEXT_PATTERN = /^(\/[^\s:]+)-(\d+)- ([\s\S]*)$/u;
+const PLAIN_MATCH_PATTERN = /^(\/[^\s:]+): ([\s\S]*)$/u;
+const PLAIN_CONTEXT_PATTERN = /^(\/[^\s:]+)- ([\s\S]*)$/u;
 
 function toInteger(value: string | undefined): number | undefined {
   if (value === undefined) {
@@ -265,8 +267,12 @@ export function parseHistoryTextResult(
   text: string,
   fallbackAction: HistoryAction | null,
   grepModeHint: HistoryGrepMode = "content",
+  pageOffset = 0,
 ): ParsedHistoryText {
   const normalized = text.replace(/\r\n?/gu, "\n");
+  // list/glob/grep 的 offset 是 0 基分页游标；非截断尾页没有 footer 总数，
+  // 由 offset + 本页条数恢复分页前总数（truncated=false 表示后面没有更多条目）。
+  const baseOffset = Number.isSafeInteger(pageOffset) && pageOffset > 0 ? pageOffset : 0;
   const failure = FAILURE_PATTERN.exec(normalized);
   if (failure) {
     const action = toHistoryAction(failure[1]) ?? fallbackAction;
@@ -298,7 +304,7 @@ export function parseHistoryTextResult(
   } else if (action === "list") {
     const parsed = parseListBody(body);
     if (parsed) {
-      const totalCount = footer.count ?? parsed.totalCount ?? parsed.entries.length;
+      const totalCount = footer.count ?? parsed.totalCount ?? baseOffset + parsed.entries.length;
       return {
         ...base,
         totalCount,
@@ -308,7 +314,7 @@ export function parseHistoryTextResult(
   } else if (action === "glob") {
     const parsed = parseGlobBody(body);
     if (parsed) {
-      const totalCount = footer.count ?? parsed.paths.length;
+      const totalCount = footer.count ?? baseOffset + parsed.paths.length;
       return { ...base, totalCount, result: { kind: "glob", paths: parsed.paths, totalCount } };
     }
   } else if (action === "grep") {
@@ -327,7 +333,7 @@ export function parseHistoryTextResult(
           },
         };
       }
-      const totalCount = footer.count ?? parsed.totalCount;
+      const totalCount = footer.count ?? baseOffset + parsed.totalCount;
       return {
         ...base,
         totalCount,

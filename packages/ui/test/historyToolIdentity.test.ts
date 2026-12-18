@@ -194,17 +194,87 @@ test("History 视图模型 glob：路径列表", () => {
     "/sessions/sess_abc/meta.md\n/sessions/sess_abc/messages/0001.user.md",
   );
   assert.equal(view.action, "glob");
-  assert.deepEqual(view.summary, { kind: "path", path: "/sessions/sess_abc" });
+  assert.deepEqual(view.summary, {
+    kind: "glob",
+    pattern: "**/*.md",
+    path: "/sessions/sess_abc",
+  });
   assert.equal(view.truncated, false);
   assert.deepEqual(view.result, {
     kind: "glob",
     paths: ["/sessions/sess_abc/meta.md", "/sessions/sess_abc/messages/0001.user.md"],
     totalCount: 2,
   });
+  assert.deepEqual(buildHistorySummaryDisplay(view, zhFormat, "fallback"), {
+    primaryText: "**/*.md",
+    primaryMono: true,
+    secondaryPath: "/sessions/sess_abc",
+  });
   const display = buildHistoryDisplay(view, zhFormat);
   assert.equal(display.kind, "rows");
   if (display.kind !== "rows") return;
   assert.deepEqual(display.rows[1], { kind: "path", path: "/sessions/sess_abc/meta.md" });
+});
+
+test("History 视图模型 glob：必填 pattern 进入摘要，默认 base path 为 /", () => {
+  const textView = buildHistoryCardView(
+    { action: "glob", param: { pattern: "**/*.md" } },
+    "/a/1.md\n/a/2.md\n\n共 2 条，继续用 offset=2",
+  );
+  assert.deepEqual(textView.summary, { kind: "glob", pattern: "**/*.md", path: "/" });
+  assert.equal(textView.truncated, true);
+  assert.equal(textView.nextOffset, 2);
+  assert.equal(textView.totalCount, 2);
+  assert.deepEqual(buildHistorySummaryDisplay(textView, zhFormat, "fallback"), {
+    primaryText: "**/*.md",
+    primaryMono: true,
+    secondaryPath: "/",
+  });
+  const display = buildHistoryDisplay(textView, zhFormat);
+  assert.equal(display.kind, "rows");
+  if (display.kind !== "rows") return;
+  assert.deepEqual(display.rows[0], { kind: "section", text: "共 2 个路径" });
+  assert.deepEqual(display.rows[1], { kind: "path", path: "/a/1.md" });
+
+  const inferredView = buildHistoryCardView(
+    { param: { pattern: "**/*.md" } },
+    "/self/0001.user.md",
+  );
+  assert.equal(inferredView.action, "glob");
+  assert.deepEqual(inferredView.summary, { kind: "glob", pattern: "**/*.md", path: "/" });
+
+  const structuredView = buildHistoryCardView(
+    { action: "glob", param: { pattern: "messages/*.md", path: "/self" } },
+    {
+      status: "success",
+      action: "glob",
+      source: "local",
+      truncated: false,
+      totalCount: 1,
+      paths: ["/self/messages/0001.user.md"],
+    },
+  );
+  assert.deepEqual(structuredView.summary, {
+    kind: "glob",
+    pattern: "messages/*.md",
+    path: "/self",
+  });
+  assert.deepEqual(buildHistorySummaryDisplay(structuredView, enFormat, "fallback"), {
+    primaryText: "messages/*.md",
+    primaryMono: true,
+    secondaryPath: "/self",
+  });
+
+  const missingPatternView = buildHistoryCardView(
+    { action: "glob", param: { path: "/self" } },
+    "/self/0001.user.md",
+  );
+  assert.deepEqual(missingPatternView.summary, { kind: "glob", path: "/self" });
+  assert.deepEqual(buildHistorySummaryDisplay(missingPatternView, zhFormat, "查找文件"), {
+    primaryText: "查找文件",
+    primaryMono: false,
+    secondaryPath: "/self",
+  });
 });
 
 test("History 视图模型 grep：按文件分组、行号/上下文与摘要限定路径", () => {
@@ -427,4 +497,140 @@ test("i18n：History 卡片文案双语言齐全，旧 sessionContext 键已删�
     assert.equal("chat.toolCall.kind.sessionContext" in locale, false);
   }
   assert.equal(zhCN["chat.toolCall.history.truncated"], "已截断，可从 offset={offset} 续读");
+});
+
+test("History 视图模型 grep：上下文行正文含「: 」不误判为匹配行", () => {
+  const plain = [
+    "/sessions/sess_abc/messages/0001.user.md- created: 2026-01-01",
+    "/sessions/sess_abc/messages/0001.user.md: magic hit",
+    "/sessions/sess_abc/messages/0001.user.md- note: done",
+  ].join("\n");
+  const plainView = buildHistoryCardView(
+    { action: "grep", param: { pattern: "magic", "-n": false } },
+    plain,
+  );
+  assert.equal(plainView.result.kind, "grep");
+  if (plainView.result.kind !== "grep" || plainView.result.mode !== "content") {
+    assert.fail("expected grep content result");
+  }
+  assert.deepEqual(plainView.result.groups, [
+    {
+      path: "/sessions/sess_abc/messages/0001.user.md",
+      lines: [
+        { kind: "context", text: "created: 2026-01-01" },
+        { kind: "match", text: "magic hit" },
+        { kind: "context", text: "note: done" },
+      ],
+    },
+  ]);
+
+  const numbered = [
+    "/sessions/sess_abc/messages/0001.user.md-1- foo:12: bar",
+    "/sessions/sess_abc/messages/0001.user.md:2: magic hit",
+    "/sessions/sess_abc/messages/0001.user.md-3- note: 5: done",
+  ].join("\n");
+  const numberedView = buildHistoryCardView(
+    { action: "grep", param: { pattern: "magic" } },
+    numbered,
+  );
+  assert.equal(numberedView.result.kind, "grep");
+  if (numberedView.result.kind !== "grep" || numberedView.result.mode !== "content") {
+    assert.fail("expected grep content result");
+  }
+  assert.deepEqual(numberedView.result.groups, [
+    {
+      path: "/sessions/sess_abc/messages/0001.user.md",
+      lines: [
+        { kind: "context", lineNumber: 1, text: "foo:12: bar" },
+        { kind: "match", lineNumber: 2, text: "magic hit" },
+        { kind: "context", lineNumber: 3, text: "note: 5: done" },
+      ],
+    },
+  ]);
+});
+
+test("History 视图模型：offset>0 的非截断尾页 totalCount 不误用本页条数", () => {
+  const listView = buildHistoryCardView(
+    { action: "list", param: { path: "/sessions", offset: 2, limit: 2 } },
+    "/sessions/sess_c/meta.md",
+  );
+  assert.equal(listView.totalCount, 3);
+  assert.equal(listView.result.kind, "list");
+  if (listView.result.kind !== "list") return;
+  assert.equal(listView.result.totalCount, 3);
+  const listDisplay = buildHistoryDisplay(listView, zhFormat);
+  assert.equal(listDisplay.kind, "rows");
+  if (listDisplay.kind !== "rows") return;
+  assert.equal(listDisplay.rows[0]?.kind, "section");
+  if (listDisplay.rows[0]?.kind === "section") {
+    assert.equal(listDisplay.rows[0].text, "共 3 个条目");
+  }
+
+  const globView = buildHistoryCardView(
+    { action: "glob", param: { pattern: "**/*.md", offset: 2, limit: 2 } },
+    "/sessions/sess_c/meta.md",
+  );
+  assert.equal(globView.totalCount, 3);
+  assert.equal(globView.result.kind, "glob");
+  if (globView.result.kind !== "glob") return;
+  assert.equal(globView.result.totalCount, 3);
+  const globDisplay = buildHistoryDisplay(globView, zhFormat);
+  assert.equal(globDisplay.kind, "rows");
+  if (globDisplay.kind !== "rows") return;
+  assert.equal(globDisplay.rows[0]?.kind, "section");
+  if (globDisplay.rows[0]?.kind === "section") {
+    assert.equal(globDisplay.rows[0].text, "共 3 个路径");
+  }
+
+  const countView = buildHistoryCardView(
+    {
+      action: "grep",
+      param: { pattern: "magic", output_mode: "count", offset: 2, limit: 2 },
+    },
+    "/sessions/sess_c/meta.md:2",
+  );
+  assert.equal(countView.totalCount, 3);
+  assert.equal(countView.result.kind, "grep");
+  if (countView.result.kind !== "grep" || countView.result.mode !== "count") {
+    assert.fail("expected grep count result");
+  }
+  assert.equal(countView.result.totalCount, 3);
+  const countDisplay = buildHistoryDisplay(countView, zhFormat);
+  assert.equal(countDisplay.kind, "rows");
+  if (countDisplay.kind !== "rows") return;
+  assert.equal(countDisplay.rows[0]?.kind, "section");
+  if (countDisplay.rows[0]?.kind === "section") {
+    assert.equal(countDisplay.rows[0].text, "共 3 个文件");
+  }
+
+  const filesView = buildHistoryCardView(
+    {
+      action: "grep",
+      param: { pattern: "magic", output_mode: "files_with_matches", offset: 2, limit: 2 },
+    },
+    "/sessions/sess_c/meta.md",
+  );
+  assert.equal(filesView.totalCount, 3);
+  assert.equal(filesView.result.kind, "grep");
+  if (filesView.result.kind !== "grep" || filesView.result.mode !== "files") {
+    assert.fail("expected grep files result");
+  }
+  assert.equal(filesView.result.totalCount, 3);
+  const filesDisplay = buildHistoryDisplay(filesView, zhFormat);
+  assert.equal(filesDisplay.kind, "rows");
+  if (filesDisplay.kind !== "rows") return;
+  assert.equal(filesDisplay.rows[0]?.kind, "section");
+  if (filesDisplay.rows[0]?.kind === "section") {
+    assert.equal(filesDisplay.rows[0].text, "共 3 个文件");
+  }
+
+  const truncatedView = buildHistoryCardView(
+    { action: "glob", param: { pattern: "**/*.md", offset: 2, limit: 2 } },
+    "/sessions/sess_c/meta.md\n/sessions/sess_d/meta.md\n\n共 5 条，继续用 offset=4",
+  );
+  assert.equal(truncatedView.truncated, true);
+  assert.equal(truncatedView.totalCount, 5);
+  assert.equal(truncatedView.result.kind, "glob");
+  if (truncatedView.result.kind !== "glob") return;
+  assert.equal(truncatedView.result.totalCount, 5);
 });
