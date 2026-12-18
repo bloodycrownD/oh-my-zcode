@@ -258,18 +258,39 @@ test("T-H1 输入 schema 校验：四种 action 合法 param、拒绝非法输�
     assert.equal(schemaValid(input), false, `${label}: JSON Schema should reject`);
   };
 
-  assert.equal(HistoryInputJsonSchema.oneOf.length, 4);
+  // 模型侧 schema 是单一 object：顶层不得出现 oneOf（提供方对顶层 oneOf 不可靠，实测模型会把 param 传成字符串）。
+  assert.equal(HistoryInputJsonSchema.type, "object");
+  assert.equal(HistoryInputJsonSchema.oneOf, undefined);
+  assert.deepEqual(HistoryInputJsonSchema.required, ["action", "param"]);
+  assert.equal(HistoryInputJsonSchema.additionalProperties, false);
+  assert.deepEqual(HistoryInputJsonSchema.properties.action.enum, ["read", "list", "glob", "grep"]);
+  const modelParam = HistoryInputJsonSchema.properties.param;
+  assert.equal(modelParam.type, "object");
+  assert.equal(modelParam.additionalProperties, false);
+  assert.deepEqual(Object.keys(modelParam.properties).sort(), [
+    "-A",
+    "-B",
+    "-C",
+    "-i",
+    "-n",
+    "glob",
+    "head_limit",
+    "limit",
+    "offset",
+    "output_mode",
+    "path",
+    "pattern",
+  ]);
+  for (const forbidden of ["cursor", "nextCursor", "maxTokens"]) {
+    assert.ok(!(forbidden in HistoryInputJsonSchema.properties));
+    assert.ok(!(forbidden in modelParam.properties));
+  }
+  const branches = HistoryInputSchema.options;
+  assert.equal(branches.length, 4);
   const paramKeySets = {};
-  for (const branch of HistoryInputJsonSchema.oneOf) {
-    assert.equal(branch.additionalProperties, false);
-    assert.deepEqual(branch.required, ["action", "param"]);
-    assert.equal(branch.properties.param.additionalProperties, false);
-    for (const forbidden of ["cursor", "nextCursor", "maxTokens"]) {
-      assert.ok(!(forbidden in branch.properties));
-      assert.ok(!(forbidden in branch.properties.param.properties));
-    }
-    const keys = Object.keys(branch.properties.param.properties);
-    paramKeySets[branch.properties.action.const] = keys;
+  for (const branch of branches) {
+    const action = branch.shape.action.value;
+    paramKeySets[action] = Object.keys(branch.shape.param.shape);
   }
   assert.deepEqual(paramKeySets.list, ["path", "limit", "offset"]);
   assert.deepEqual(paramKeySets.read, ["path", "offset", "limit"]);
@@ -287,6 +308,17 @@ test("T-H1 输入 schema 校验：四种 action 合法 param、拒绝非法输�
     "head_limit",
     "offset",
   ]);
+  // 模型侧只约束结构与取值范围并集，跨 action 的字段由运行时校验拒绝。
+  assert.equal(schemaValid({ action: "list", param: { path: "/self", pattern: "x" } }), true);
+  assert.equal(runtimeValid({ action: "list", param: { path: "/self", pattern: "x" } }), false);
+  assert.equal(
+    schemaValid({ action: "read", param: { path: "/self/meta.md", limit: 5000 } }),
+    true,
+  );
+  assert.equal(schemaValid({ action: "list", param: { path: "/self", limit: 5001 } }), false);
+  assert.equal(schemaValid({ action: "list", param: { path: "/self", cursor: "x" } }), false);
+  assert.equal(schemaValid({ action: "list", param: "/self" }), false);
+  assert.equal(schemaValid({ action: "purge", param: {} }), false);
 
   assertBothValid({ action: "list", param: {} }, "list minimal");
   assertBothValid(
@@ -369,7 +401,22 @@ test("T-H1 输入 schema 校验：四种 action 合法 param、拒绝非法输�
     [{ action: "grep", param: { pattern: "x", head_limit: 1001 } }, "grep head_limit above max"],
     [{ action: "grep", param: { pattern: "x", offset: -1 } }, "grep offset negative"],
   ];
+  // 模型侧 schema 取各 action 的并集，按 action 才成立的必填项与上限只在运行时校验里拒绝。
+  const runtimeOnlyInvalid = new Set([
+    "read missing path",
+    "glob missing pattern",
+    "grep missing pattern",
+    "list limit above max",
+    "read offset below min",
+    "glob limit above max",
+    "glob pattern too long",
+  ]);
   for (const [input, label] of invalidCases) {
+    if (runtimeOnlyInvalid.has(label)) {
+      assert.equal(runtimeValid(input), false, `${label}: runtime parse should reject`);
+      assert.equal(schemaValid(input), true, `${label}: merged JSON Schema should accept`);
+      continue;
+    }
     assertBothInvalid(input, label);
   }
 });
@@ -693,8 +740,6 @@ test("T-H8 glob：*、**、?、起点目录、跨 children/forks/branches 与分
     data,
   );
   assert.deepEqual(forkGlob.output.paths, [
-    "/sessions/sess_root/forks/sess_fork/branches/gen-0000/messages/0001.user.md",
-    "/sessions/sess_root/forks/sess_fork/branches/gen-0000/meta.md",
     "/sessions/sess_root/forks/sess_fork/messages/0001.user.md",
     "/sessions/sess_root/forks/sess_fork/meta.md",
   ]);
@@ -959,17 +1004,10 @@ test("T-H9 grep：-A/-B/-C 上下文同文件边界、glob/path 限定与 -n", a
     },
     data,
   );
-  assert.equal(childGrape.output.totalCount, 2);
+  assert.equal(childGrape.output.totalCount, 1);
   assert.deepEqual(
     childGrape.output.matches.map((match) => [match.path, match.line, match.text]),
-    [
-      [
-        "/sessions/sess_root/children/sess_child/branches/gen-0000/messages/0001.user.md",
-        7,
-        "child talking grape",
-      ],
-      ["/sessions/sess_root/children/sess_child/messages/0001.user.md", 7, "child talking grape"],
-    ],
+    [["/sessions/sess_root/children/sess_child/messages/0001.user.md", 7, "child talking grape"]],
   );
 
   const forkKiwi = await runHistory(
@@ -979,13 +1017,10 @@ test("T-H9 grep：-A/-B/-C 上下文同文件边界、glob/path 限定与 -n", a
     },
     data,
   );
-  assert.equal(forkKiwi.output.totalCount, 2);
+  assert.equal(forkKiwi.output.totalCount, 1);
   assert.deepEqual(
     forkKiwi.output.matches.map((match) => match.path),
-    [
-      "/sessions/sess_root/forks/sess_fork/branches/gen-0000/messages/0001.user.md",
-      "/sessions/sess_root/forks/sess_fork/messages/0001.user.md",
-    ],
+    ["/sessions/sess_root/forks/sess_fork/messages/0001.user.md"],
   );
 });
 
@@ -1030,15 +1065,12 @@ test("T-H9 grep：head_limit/offset、跨会话树搜索与失败分类", async 
     { action: "grep", param: { path: "/sessions", pattern: "grape|kiwi|plum" } },
     data,
   );
-  assert.equal(cross.output.totalCount, 6);
+  assert.equal(cross.output.totalCount, 3);
   assert.deepEqual(
     cross.output.matches.map((match) => match.path),
     [
-      "/sessions/sess_root/children/sess_child/branches/gen-0000/messages/0001.user.md",
-      "/sessions/sess_root/children/sess_child/children/sess_grandchild/branches/gen-0000/messages/0001.user.md",
       "/sessions/sess_root/children/sess_child/children/sess_grandchild/messages/0001.user.md",
       "/sessions/sess_root/children/sess_child/messages/0001.user.md",
-      "/sessions/sess_root/forks/sess_fork/branches/gen-0000/messages/0001.user.md",
       "/sessions/sess_root/forks/sess_fork/messages/0001.user.md",
     ],
   );
@@ -1283,7 +1315,7 @@ test("T-H10 预算：glob/list 累积截断与单条超长路径截断、确定�
   for (let index = 0; index < 200; index += 1) {
     const suffix = String(index).padStart(3, "0");
     sessions.push(
-      sessionInfo(`sess_${suffix}_${"b".repeat(300)}`, {
+      sessionInfo(`sess_${suffix}_${"b".repeat(600)}`, {
         updated: BASE_TIME + 1000 - index,
         title: `Session ${suffix}`,
       }),
@@ -1296,7 +1328,7 @@ test("T-H10 预算：glob/list 累积截断与单条超长路径截断、确定�
     bigTreeData,
   );
   assert.equal(globFirst.output.status, "success");
-  assert.equal(globFirst.output.totalCount, 400);
+  assert.equal(globFirst.output.totalCount, 200);
   assert.equal(globFirst.output.truncated, true);
   assertWithinBudget(globFirst.output, globFirst.modelContent);
   const globPaths = [];
@@ -1305,7 +1337,7 @@ test("T-H10 预算：glob/list 累积截断与单条超长路径截断、确定�
   let globPages = 0;
   while (true) {
     assertWithinBudget(globPage.output, globPage.modelContent);
-    assert.equal(globPage.output.totalCount, 400);
+    assert.equal(globPage.output.totalCount, 200);
     assert.ok(globPage.output.paths.length > 0);
     globPaths.push(...globPage.output.paths);
     if (!globPage.output.truncated) break;
@@ -1324,13 +1356,8 @@ test("T-H10 预算：glob/list 累积截断与单条超长路径截断、确定�
   }
   assert.equal(globPage.output.nextOffset, undefined);
   assert.ok(globPages >= 1);
-  const expectedGlobPaths = sessions
-    .flatMap((session) => [
-      `/sessions/${session.id}/branches/gen-0000/meta.md`,
-      `/sessions/${session.id}/meta.md`,
-    ])
-    .sort();
-  assert.equal(globPaths.length, 400);
+  const expectedGlobPaths = sessions.map((session) => `/sessions/${session.id}/meta.md`).sort();
+  assert.equal(globPaths.length, 200);
   assert.deepEqual(globPaths, expectedGlobPaths);
 
   const listFirst = await runHistory(
@@ -1373,14 +1400,12 @@ test("T-H10 预算：glob/list 累积截断与单条超长路径截断、确定�
     longIdData,
   );
   assert.equal(longGlob.output.status, "success");
-  assert.equal(longGlob.output.totalCount, 2);
+  assert.equal(longGlob.output.totalCount, 1);
   assert.equal(longGlob.output.truncated, true);
   assert.equal(longGlob.output.nextOffset, 1);
   assert.equal(longGlob.output.paths.length, 1);
   assert.ok(longGlob.output.paths[0].startsWith("/sessions/sess_aaa"));
-  assert.ok(
-    longGlob.output.paths[0].length < `/sessions/${longId}/branches/gen-0000/meta.md`.length,
-  );
+  assert.ok(longGlob.output.paths[0].length < `/sessions/${longId}/meta.md`.length);
   assertWithinBudget(longGlob.output, longGlob.modelContent);
 
   const data = standardData();
@@ -1422,7 +1447,7 @@ test("T-H10 预算：glob/list 累积截断与单条超长路径截断、确定�
       extra: true,
     }),
   );
-  assert.equal(HistoryInputJsonSchema.oneOf.length, 4);
+  assert.equal(HistoryInputJsonSchema.oneOf, undefined);
   assert.ok("entries" in HistoryOutputJsonSchema.properties);
 
   const cases = [
@@ -2064,10 +2089,7 @@ test("T-H15 真 SQLite 集成：树嵌套、revert 分支、discarded、list/rea
     });
     assert.deepEqual(
       freshGrep.output.matches.map((match) => match.path),
-      [
-        "/sessions/sess_sql_root/branches/gen-0003/messages/0003.user.md",
-        "/sessions/sess_sql_root/messages/0003.user.md",
-      ],
+      ["/sessions/sess_sql_root/messages/0003.user.md"],
     );
 
     const crossGrep = await runSql({
@@ -2077,9 +2099,7 @@ test("T-H15 真 SQLite 集成：树嵌套、revert 分支、discarded、list/rea
     assert.deepEqual(
       crossGrep.output.matches.map((match) => match.path),
       [
-        "/sessions/sess_sql_root/children/sess_sql_child/branches/gen-0000/messages/0001.user.md",
         "/sessions/sess_sql_root/children/sess_sql_child/messages/0001.user.md",
-        "/sessions/sess_sql_root/forks/sess_sql_fork/branches/gen-0000/messages/0001.assistant.md",
         "/sessions/sess_sql_root/forks/sess_sql_fork/messages/0001.assistant.md",
       ],
     );

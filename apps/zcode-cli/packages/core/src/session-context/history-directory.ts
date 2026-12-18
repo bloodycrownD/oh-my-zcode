@@ -36,10 +36,16 @@ export async function walkVirtualFiles(
     return pending;
   };
   const files: HistoryDirEntry[] = [];
+  // 活跃分支目录与顶层 messages/ 是同一批消息的两个路径；从 branches/ 之外发起的搜索只走
+  // messages/，否则每条命中都会出现两遍。搜索范围本身落在 branches/ 里时照常遍历。
+  const insideBranches = /(^|\/)branches(\/|$)/.test(node.path);
   const visit = async (current: HistoryVirtualDirNode): Promise<void> => {
     const contents = await enumerateDir(current, loadMessages);
     files.push(...contents.entries.filter((entry) => entry.kind === "file"));
-    for (const child of contents.children) await visit(child);
+    for (const child of contents.children) {
+      if (!insideBranches && child.kind === "branch" && child.branch === "active") continue;
+      await visit(child);
+    }
   };
   await visit(node);
   return files.sort((left, right) => compareHistoryPaths(left.path, right.path));

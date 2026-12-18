@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { toToolJsonSchema } from "./json-schema.js";
+import { TOOL_JSON_SCHEMA_VERSION, toToolJsonSchema } from "./json-schema.js";
 
 export const HISTORY_TOOL_NAME = "History";
 export const HISTORY_OUTPUT_MAX_BYTES = 102400;
@@ -203,7 +203,79 @@ export const HistoryInputSchema = z.discriminatedUnion("action", [
 
 export type HistoryInput = z.infer<typeof HistoryInputSchema>;
 
-export const HistoryInputJsonSchema = toToolJsonSchema(HistoryInputSchema);
+type JsonSchemaObject = Record<string, unknown> & { properties?: Record<string, JsonSchemaObject> };
+
+/**
+ * 模型侧看到的入参 schema。校验仍走 HistoryInputSchema，但顶层 oneOf 多数提供方不可靠
+ * （实测模型会把 param 当字符串传），所以给模型的是单一 object：action 枚举 + 一个把四种
+ * action 的 param 字段合并起来的 object，字段说明里标注各自适用哪些 action。
+ */
+function mergeParamSchemas(
+  variants: ReadonlyArray<readonly [HistoryAction, JsonSchemaObject]>,
+): JsonSchemaObject {
+  const descriptions = new Map<string, string[]>();
+  const properties: Record<string, JsonSchemaObject> = {};
+  for (const [action, param] of variants) {
+    for (const [name, field] of Object.entries(param.properties ?? {})) {
+      const { description, ...shape } = field;
+      delete shape.default;
+      const lines = descriptions.get(name) ?? [];
+      lines.push(`${action}: ${String(description ?? "")}`);
+      descriptions.set(name, lines);
+      const merged = properties[name];
+      if (merged === undefined) {
+        properties[name] = shape;
+        continue;
+      }
+      // 同名字段在不同 action 下的取值范围取并集，具体上限交给运行时校验。
+      for (const bound of ["minimum", "minLength"] as const) {
+        const value = shape[bound];
+        if (
+          typeof value === "number" &&
+          (typeof merged[bound] !== "number" || value < (merged[bound] as number))
+        ) {
+          merged[bound] = value;
+        }
+      }
+      for (const bound of ["maximum", "maxLength"] as const) {
+        const value = shape[bound];
+        if (
+          typeof value === "number" &&
+          (typeof merged[bound] !== "number" || value > (merged[bound] as number))
+        ) {
+          merged[bound] = value;
+        }
+      }
+    }
+  }
+  for (const [name, lines] of descriptions) {
+    const field = properties[name];
+    if (field) field.description = lines.join(" | ");
+  }
+  return { type: "object", properties, additionalProperties: false };
+}
+
+const HISTORY_PARAM_VARIANTS = [
+  ["read", toToolJsonSchema(HistoryReadParamSchema)],
+  ["list", toToolJsonSchema(HistoryListParamSchema)],
+  ["glob", toToolJsonSchema(HistoryGlobParamSchema)],
+  ["grep", toToolJsonSchema(HistoryGrepParamSchema)],
+] as const;
+
+export const HistoryInputJsonSchema: JsonSchemaObject = {
+  $schema: TOOL_JSON_SCHEMA_VERSION,
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    action: {
+      type: "string",
+      enum: [...HistoryActionSchema.options],
+      description: "Operation to perform; the fields allowed in param depend on it.",
+    },
+    param: mergeParamSchemas(HISTORY_PARAM_VARIANTS),
+  },
+  required: ["action", "param"],
+};
 
 export const HistoryListEntrySchema = z
   .object({

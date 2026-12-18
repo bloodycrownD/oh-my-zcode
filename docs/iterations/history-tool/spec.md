@@ -105,6 +105,7 @@ date: 2026-12-18
   - 活跃分支过滤跳过 `visibility === "model-only"` 的 user 消息作为独立消息文件；其编号不占位。`meta.md` 的 `hiddenMessageCount` 记录被跳过数量。
 - 分支语义降级：
   - `messages/` 与 `branches/gen-<branchGeneration>/messages/` 始终指向同一活跃分支快照。
+  - 搜索（glob/grep）从 `branches/` 之外发起时不重复遍历活跃分支目录（包括其 `meta.md` 与 `messages/`），只走顶层 `messages/`，避免同一条消息以两个路径各出现一次；搜索起点本身位于 `branches/` 内时仍照常遍历活跃分支。`list` / `read` 仍可访问 `branches/` 下的两个路径。
   - 若 `session.revert` 存在且存在不满足活跃裁断的消息，提供 `branches/discarded/messages/` 展示这些残留消息；它们可能是多次历史 rewind 的混合，不能拆成 `gen-0000`、`gen-0001` 等多个历史目录。
   - 没有 rewind 时 branchGeneration 视为 `0`，只显示 `branches/gen-0000/`，没有 `discarded/`。
 
@@ -276,3 +277,7 @@ docs/iterations/history-tool/spec.md
 - **`#sess_` 提醒**：检测、附件 source 名 `referenced_session_context`、注入点均不变，只把文案改为指向 History——顶层会话目录是 `/sessions/<sessionId>/`，子会话与 fork 嵌套在父会话的 `children/<sessionId>/`、`forks/<sessionId>/` 下（不能直接用 `/sessions/<子会话 id>/` 直达，可用 `list`/`glob` 定位），当前会话是 `/self`（不随嵌套层级变化），列目录用 `list`，按关键词找用 `grep`（`pattern` 是正则、`-i` 不区分大小写、`-n` 带行号），读某条消息用 `read`；用简短关键词而不是自然语言问句；返回超限会有 `truncated` 与 `nextOffset`。
 - **UI**：新增 History 专用卡片（family `"history"`）；旧名 `ReadSessionContext` 也映射到 `history` family，由同一个卡片渲染，卡片内部把旧记录的输入/输出转成新展示结构；旧组件文件与旧文案键删除。
 - **文档收尾**：`docs/iterations/session-context-raw-search/spec.md` 文首标注该工具已于 2026-12-18 被 History 取代并移除。
+
+## 偏差
+
+- 真机验收时模型报告 grep 命中重复：同一批活跃消息同时以 `messages/` 与 `branches/gen-<当前代次>/messages/` 两个路径各命中一次。据此调整 `walkVirtualFiles`：glob/grep 从 `branches/` 之外发起时跳过活跃分支目录（含分支 `meta.md`），搜索起点落在 `branches/` 内时仍遍历活跃分支；`list`/`read` 不受影响。相关测试已同步更新并补充去重用例。

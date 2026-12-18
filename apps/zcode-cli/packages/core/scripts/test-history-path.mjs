@@ -736,7 +736,7 @@ test("T-H3 walkVirtualFiles 递归收集并排序，加载器按会话缓存", a
   const deps = { loadMessages: loaderFor(messagesById, calls) };
   const files = await walkVirtualFiles((await resolveOk(tree, "/sessions/sess_alpha")).node, deps);
 
-  assert.equal(files.length, 26);
+  assert.equal(files.length, 13);
   assert.ok(files.every((entry) => entry.kind === "file" && entry.file));
   assert.equal(new Set(files.map((entry) => entry.path)).size, files.length);
   for (let index = 1; index < files.length; index += 1) {
@@ -749,8 +749,6 @@ test("T-H3 walkVirtualFiles 递归收集并排序，加载器按会话缓存", a
   for (const expected of [
     "/sessions/sess_alpha/meta.md",
     "/sessions/sess_alpha/messages/0001.user.md",
-    "/sessions/sess_alpha/branches/gen-0000/meta.md",
-    "/sessions/sess_alpha/branches/gen-0000/messages/0003.assistant.md",
     "/sessions/sess_alpha/children/sess_sub/meta.md",
     "/sessions/sess_alpha/children/sess_side/meta.md",
     "/sessions/sess_alpha/children/sess_wf/meta.md",
@@ -760,6 +758,8 @@ test("T-H3 walkVirtualFiles 递归收集并排序，加载器按会话缓存", a
   ]) {
     assert.ok(paths.has(expected), expected);
   }
+  // 从 branches/ 之外遍历时跳过活跃分支目录（含其 meta.md），同一批消息不再从两个路径出现。
+  assert.ok(!files.some((entry) => entry.path.includes("/branches/")));
   assert.ok(
     !files.some((entry) => entry.path.includes("0004") || entry.summary?.includes("msg_a3")),
   );

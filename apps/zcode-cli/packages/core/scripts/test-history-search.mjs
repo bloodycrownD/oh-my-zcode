@@ -706,8 +706,6 @@ test("T-H8 glob：*、**、?、起点目录、跨 children/forks/branches 与分
     pattern: "**/sess_fork/**",
   });
   assert.deepEqual(forkGlob.paths, [
-    "/sessions/sess_root/forks/sess_fork/branches/gen-0000/messages/0001.user.md",
-    "/sessions/sess_root/forks/sess_fork/branches/gen-0000/meta.md",
     "/sessions/sess_root/forks/sess_fork/messages/0001.user.md",
     "/sessions/sess_root/forks/sess_fork/meta.md",
   ]);
@@ -1003,17 +1001,10 @@ test("T-H9 grep：-A/-B/-C 上下文同文件边界、glob/path 限定、-n 与�
     pattern: "grape",
     glob: "children/**",
   });
-  assert.equal(childGrape.totalCount, 2);
+  assert.equal(childGrape.totalCount, 1);
   assert.deepEqual(
     childGrape.matches.map((entry) => [entry.path, entry.line, entry.text]),
-    [
-      [
-        "/sessions/sess_root/children/sess_child/branches/gen-0000/messages/0001.user.md",
-        7,
-        "child talking grape",
-      ],
-      ["/sessions/sess_root/children/sess_child/messages/0001.user.md", 7, "child talking grape"],
-    ],
+    [["/sessions/sess_root/children/sess_child/messages/0001.user.md", 7, "child talking grape"]],
   );
 
   const forkKiwi = await runGrep(data, {
@@ -1021,13 +1012,10 @@ test("T-H9 grep：-A/-B/-C 上下文同文件边界、glob/path 限定、-n 与�
     pattern: "kiwi",
     glob: "/sessions/sess_root/forks/**",
   });
-  assert.equal(forkKiwi.totalCount, 2);
+  assert.equal(forkKiwi.totalCount, 1);
   assert.deepEqual(
     forkKiwi.matches.map((entry) => entry.path),
-    [
-      "/sessions/sess_root/forks/sess_fork/branches/gen-0000/messages/0001.user.md",
-      "/sessions/sess_root/forks/sess_fork/messages/0001.user.md",
-    ],
+    ["/sessions/sess_root/forks/sess_fork/messages/0001.user.md"],
   );
 
   const userOnly = await runGrep(data, {
@@ -1053,15 +1041,12 @@ test("T-H9 grep：-A/-B/-C 上下文同文件边界、glob/path 限定、-n 与�
   );
 
   const cross = await runGrep(data, { path: "/sessions", pattern: "grape|kiwi|plum" });
-  assert.equal(cross.totalCount, 6);
+  assert.equal(cross.totalCount, 3);
   assert.deepEqual(
     cross.matches.map((entry) => entry.path),
     [
-      "/sessions/sess_root/children/sess_child/branches/gen-0000/messages/0001.user.md",
-      "/sessions/sess_root/children/sess_child/children/sess_grandchild/branches/gen-0000/messages/0001.user.md",
       "/sessions/sess_root/children/sess_child/children/sess_grandchild/messages/0001.user.md",
       "/sessions/sess_root/children/sess_child/messages/0001.user.md",
-      "/sessions/sess_root/forks/sess_fork/branches/gen-0000/messages/0001.user.md",
       "/sessions/sess_root/forks/sess_fork/messages/0001.user.md",
     ],
   );
@@ -1352,7 +1337,7 @@ test("T-H10 预算：list/glob 累积截断与单条超长条目截断", async (
   for (let index = 0; index < 200; index += 1) {
     const suffix = String(index).padStart(3, "0");
     sessions.push(
-      sessionInfo(`sess_${suffix}_${"b".repeat(300)}`, {
+      sessionInfo(`sess_${suffix}_${"b".repeat(600)}`, {
         updated: BASE_TIME + 1000 - index,
         title: `Session ${suffix}`,
       }),
@@ -1362,7 +1347,7 @@ test("T-H10 预算：list/glob 累积截断与单条超长条目截断", async (
 
   let globPage = await runGlob(bigTreeData, { path: "/", pattern: "**/meta.md", limit: 1000 });
   assert.equal(globPage.status, "success");
-  assert.equal(globPage.totalCount, 400);
+  assert.equal(globPage.totalCount, 200);
   assert.equal(globPage.truncated, true);
   assertBudget(globPage);
   const globPaths = [];
@@ -1370,7 +1355,7 @@ test("T-H10 预算：list/glob 累积截断与单条超长条目截断", async (
   let globPages = 0;
   while (true) {
     assertBudget(globPage);
-    assert.equal(globPage.totalCount, 400);
+    assert.equal(globPage.totalCount, 200);
     assert.ok(globPage.paths.length > 0);
     globPaths.push(...globPage.paths);
     if (!globPage.truncated) break;
@@ -1388,13 +1373,8 @@ test("T-H10 预算：list/glob 累积截断与单条超长条目截断", async (
   }
   assert.equal(globPage.nextOffset, undefined);
   assert.ok(globPages >= 1);
-  assert.equal(globPaths.length, 400);
-  const expectedGlobPaths = sessions
-    .flatMap((session) => [
-      `/sessions/${session.id}/branches/gen-0000/meta.md`,
-      `/sessions/${session.id}/meta.md`,
-    ])
-    .sort();
+  assert.equal(globPaths.length, 200);
+  const expectedGlobPaths = sessions.map((session) => `/sessions/${session.id}/meta.md`).sort();
   assert.deepEqual(globPaths, expectedGlobPaths);
 
   let listPage = await runList(bigTreeData, { path: "/sessions", limit: 1000 });
@@ -1434,12 +1414,12 @@ test("T-H10 预算：list/glob 累积截断与单条超长条目截断", async (
   };
   const longGlob = await runGlob(longIdData, { path: "/", pattern: "**/meta.md", limit: 10 });
   assert.equal(longGlob.status, "success");
-  assert.equal(longGlob.totalCount, 2);
+  assert.equal(longGlob.totalCount, 1);
   assert.equal(longGlob.truncated, true);
   assert.equal(longGlob.nextOffset, 1);
   assert.equal(longGlob.paths.length, 1);
   assert.ok(longGlob.paths[0].startsWith("/sessions/sess_aaa"));
-  assert.ok(longGlob.paths[0].length < `/sessions/${longId}/branches/gen-0000/meta.md`.length);
+  assert.ok(longGlob.paths[0].length < `/sessions/${longId}/meta.md`.length);
   assertBudget(longGlob);
 
   const longList = await runList(longIdData, { path: "/sessions", limit: 10 });
@@ -1577,15 +1557,82 @@ test("history-search 纯函数对省略的参数应用输入默认值", async ()
 
   const grep = await grepHistory({ pattern: "needle" }, loader);
   assert.equal(grep.status, "success");
-  assert.equal(grep.totalCount, 4);
-  assert.equal(grep.matches.length, 4);
+  assert.equal(grep.totalCount, 2);
+  assert.equal(grep.matches.length, 2);
   assert.deepEqual(
     grep.matches.map((entry) => entry.path),
+    ["/sessions/sess_root/messages/0003.user.md", "/sessions/sess_root/messages/0004.assistant.md"],
+  );
+});
+
+test("T-H8/T-H9 搜索去重：branches 之外跳过活跃分支，branches 起点仍命中活跃分支", async () => {
+  const data = standardData();
+
+  const fromSessions = await runGrep(data, { path: "/sessions", pattern: "needle" });
+  assert.equal(fromSessions.status, "success");
+  assert.equal(fromSessions.totalCount, 2);
+  assert.deepEqual(
+    fromSessions.matches.map((match) => [match.path, match.line]),
     [
-      "/sessions/sess_root/branches/gen-0000/messages/0003.user.md",
-      "/sessions/sess_root/branches/gen-0000/messages/0004.assistant.md",
-      "/sessions/sess_root/messages/0003.user.md",
-      "/sessions/sess_root/messages/0004.assistant.md",
+      ["/sessions/sess_root/messages/0003.user.md", 7],
+      ["/sessions/sess_root/messages/0004.assistant.md", 8],
     ],
   );
+  const fromSessionsPaths = fromSessions.matches.map((match) => match.path);
+  assert.equal(new Set(fromSessionsPaths).size, fromSessionsPaths.length);
+  assert.ok(
+    fromSessions.matches.every((match) => !match.path.includes("/branches/gen-")),
+    "搜索起点在 branches 之外时不应返回活跃分支路径",
+  );
+
+  const multiSession = await runGrep(data, { path: "/sessions", pattern: "grape|kiwi|plum" });
+  assert.equal(multiSession.status, "success");
+  assert.equal(multiSession.totalCount, 3);
+  assert.equal(
+    new Set(multiSession.matches.map((match) => match.path)).size,
+    multiSession.matches.length,
+  );
+  assert.ok(multiSession.matches.every((match) => !match.path.includes("/branches/gen-")));
+
+  const fromBranches = await runGrep(data, {
+    path: "/sessions/sess_root/branches",
+    pattern: "needle",
+  });
+  assert.equal(fromBranches.status, "success");
+  assert.equal(fromBranches.totalCount, 2);
+  assert.deepEqual(
+    fromBranches.matches.map((match) => [match.path, match.line]),
+    [
+      ["/sessions/sess_root/branches/gen-0000/messages/0003.user.md", 7],
+      ["/sessions/sess_root/branches/gen-0000/messages/0004.assistant.md", 8],
+    ],
+  );
+
+  const fromBranchMessages = await runGrep(data, {
+    path: "/sessions/sess_root/branches/gen-0000/messages",
+    pattern: "needle",
+  });
+  assert.equal(fromBranchMessages.status, "success");
+  assert.deepEqual(
+    fromBranchMessages.matches.map((match) => match.path),
+    fromBranches.matches.map((match) => match.path),
+  );
+
+  const globOutside = await runGlob(data, { path: "/sessions", pattern: "**/meta.md" });
+  assert.equal(globOutside.status, "success");
+  assert.ok(globOutside.paths.includes("/sessions/sess_root/meta.md"));
+  assert.ok(globOutside.paths.every((path) => !path.includes("/branches/gen-")));
+
+  const globInsideBranches = await runGlob(data, {
+    path: "/sessions/sess_root/branches",
+    pattern: "**/*.md",
+  });
+  assert.equal(globInsideBranches.status, "success");
+  assert.deepEqual(globInsideBranches.paths, [
+    "/sessions/sess_root/branches/gen-0000/messages/0001.user.md",
+    "/sessions/sess_root/branches/gen-0000/messages/0002.assistant.md",
+    "/sessions/sess_root/branches/gen-0000/messages/0003.user.md",
+    "/sessions/sess_root/branches/gen-0000/messages/0004.assistant.md",
+    "/sessions/sess_root/branches/gen-0000/meta.md",
+  ]);
 });
