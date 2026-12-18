@@ -16,6 +16,7 @@ import {
   ASK_USER_QUESTION_TOOL_NAME,
   ENTER_PLAN_MODE_TOOL_NAME,
   EXIT_PLAN_MODE_TOOL_NAME,
+  HISTORY_TOOL_NAME,
   READ_SESSION_CONTEXT_TOOL_NAME,
   RESOLVE_WORKFLOW_QUESTION_TOOL_NAME,
 } from "@zcode/contracts";
@@ -38,6 +39,8 @@ const ACTOR_DISALLOWED_TOOLS: readonly string[] = [
   // 修订入口与 CreateWorkflow 同一种嵌套编排，同一个根因入列。
   "AmendWorkflow",
   READ_SESSION_CONTEXT_TOOL_NAME,
+  // History 可跨会话遍历整个会话库，越界面比 ReadSessionContext 更大，同理由禁用。
+  HISTORY_TOOL_NAME,
   // 子代理不许替主代理回答升级问题。
   // 与上面几条的根因不同：这不是悬挂也不是越权读，而是**身份**——升级的整个意义是把判断权
   // 交给创建这条工作流的那一方；让另一个 actor 顺手作答，等于把它悄悄退化成 actor 之间的

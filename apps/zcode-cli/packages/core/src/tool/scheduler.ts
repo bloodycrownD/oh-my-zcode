@@ -3,7 +3,7 @@
 // ============================================================
 
 import type { ModelToolSideEffectScope, ToolCallId } from "@zcode/contracts";
-import { createCoreError, CoreErrorType } from "@zcode/contracts";
+import { createCoreError, CoreErrorType, HISTORY_TOOL_NAME } from "@zcode/contracts";
 
 // -----------------------------------------------
 // Types
@@ -240,6 +240,7 @@ export const READ_ONLY_TOOLS = new Set([
   "TodoWrite",
   "AskUserQuestion",
   "Skill",
+  HISTORY_TOOL_NAME,
 ]);
 
 export const defaultToolScheduler = new ToolScheduler();
