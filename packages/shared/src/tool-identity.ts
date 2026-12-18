@@ -13,6 +13,7 @@ export const ZCODE_KNOWN_TOOL_NAMES = [
   "TodoWrite",
   "GoalRead",
   "ReadSessionContext",
+  "History",
   "AskUserQuestion",
   "SendMessage",
   "RespondToCoordinator",
@@ -49,6 +50,7 @@ export type ZCodeToolFamily =
   | "skill"
   | "goal"
   | "session-context"
+  | "history"
   | "message"
   | "task-control"
   | "node-repl"
@@ -69,6 +71,7 @@ const TOOL_FAMILY_BY_NAME: Record<ZCodeKnownToolName, ZCodeToolFamily> = {
   TodoWrite: "todo",
   GoalRead: "goal",
   ReadSessionContext: "session-context",
+  History: "history",
   AskUserQuestion: "ask-user-question",
   SendMessage: "message",
   RespondToCoordinator: "message",

@@ -153,6 +153,8 @@ export function resolveToolCallRenderer(context: ToolCallBlockRenderContext) {
         : CreateWorkflowToolCallBlock;
     case "session-context":
       return ReadSessionContextToolCallBlock;
+    case "history":
+      return FallbackToolCallBlock;
     case "file-read":
       return ReadToolCallBlock;
     case "file-write":
