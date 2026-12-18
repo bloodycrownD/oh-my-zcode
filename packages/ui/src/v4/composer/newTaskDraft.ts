@@ -11,15 +11,20 @@ import {
 /**
  * 新任务的初始模型。设置页配置的「默认会话模型」优先于本工作区上次用过的模型：
  * 用户显式设了默认值，新任务却不照它来，这个设置就等于不存在。
+ * 默认值与 Recent 一样经 View 校验（模型已删、档位失效时不选它），没配或校验不过才轮到 Recent。
  */
 export function resolveNewTaskDraftModelSelection(
   view: ModelSelectionView,
   recent: ModelSelection | undefined,
-  preferred: ModelSelection | null,
 ): ModelSelection | undefined {
-  if (view.configuredDefaultSelection !== undefined) return preferred ?? undefined;
+  const preferred = resolveDraftInitialModelSelection(view, null).selection;
+  if (view.configuredDefaultSelection !== undefined) {
+    const configured = resolveDraftInitialModelSelection(view, view.configuredDefaultSelection);
+    if (configured.selection) return configured.selection;
+  }
   return recent ?? preferred ?? undefined;
 }
+
 /** 普通新任务与首次分享导入共用初始化；模型取值见 resolveNewTaskDraftModelSelection。 */
 export function initializeNewTaskDraft(
   draft: V4ComposerDraft,
@@ -33,11 +38,7 @@ export function initializeNewTaskDraft(
     initializeFromNewTask: undefined,
     mode: recent?.mode === "plan" ? "build" : (recent?.mode ?? "build"),
     planEnabled: false,
-    modelSelection: resolveNewTaskDraftModelSelection(
-      view,
-      recent?.modelSelection,
-      resolveDraftInitialModelSelection(view, null).selection,
-    ),
+    modelSelection: resolveNewTaskDraftModelSelection(view, recent?.modelSelection),
   };
 }
 
