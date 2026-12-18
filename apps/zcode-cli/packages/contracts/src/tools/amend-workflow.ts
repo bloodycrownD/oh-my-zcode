@@ -80,8 +80,8 @@ const AmendWorkflowModelInputSchema = z.object({
   /**
    * 三态，与 `max_concurrency` 逐字同规：
    * 省略 = 沿用前驱的选型（`resolveInput` 从前驱快照回填后**重新解析一次**，好让一个已经被
-   * 删掉的模型现在就失败，而不是拖到子代理第一次开口）、`null` = 清除（回到会话模型）、
-   * 字符串 = 设定。三态只活到 `resolveInput`：那里归一成一个规范形字符串或缺席。
+   * 删掉的模型现在就失败，而不是拖到子代理第一次开口）、`null` = 清除（回到默认工作流模型，
+   * 未设置时跟随会话模型）、字符串 = 设定。三态只活到 `resolveInput`：那里归一成一个规范形字符串或缺席。
    */
   subagent_model: z
     .string()
@@ -90,7 +90,7 @@ const AmendWorkflowModelInputSchema = z.object({
     .nullable()
     .optional()
     .describe(
-      "Omit to keep the predecessor's choice, null for the session model, a model id to set one (only when the user asks).",
+      "Omit to keep the predecessor's choice, null to use the default workflow model (falling back to the session model), a model id to set one (only when the user asks).",
     ),
 });
 

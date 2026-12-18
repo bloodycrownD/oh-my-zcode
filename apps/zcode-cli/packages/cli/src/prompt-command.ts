@@ -196,6 +196,8 @@ export const runPrompt = async (
       permissionBroker: createHeadlessPermissionBroker(),
       providerRegistry: providerRegistryRuntime.runtime.registryService,
       configuredDefaultModelSelection: providerRegistryRuntime.configuredDefaultModelSelection,
+      configuredWorkflowModelSelection:
+        providerRegistryRuntime.configuredWorkflowModelSelection,
       resume: sessionId !== undefined,
       runtimeConfig: {
         ...(mode ? { mode } : {}),

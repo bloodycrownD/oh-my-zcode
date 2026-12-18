@@ -106,10 +106,23 @@ export type ProviderSettingsConnectivityTester = (
 export interface IModelSelectionService {
   readonly onDidChange: Event<ModelSelectionView>;
   getView(input?: ModelSelectionViewInput): Promise<ModelSelectionView>;
+  /** 保存新会话默认模型；null/undefined 清除显式默认，回到 Registry 自动推荐。 */
+  saveConfiguredDefault(selection: ModelSelection | null | undefined): Promise<ModelSelectionView>;
+  /** 保存工作流子代理默认模型；null/undefined 表示跟随当前会话模型。 */
+  saveConfiguredWorkflowDefault(
+    selection: ModelSelection | null | undefined,
+  ): Promise<ModelSelectionView>;
 }
 
 export interface ModelSelectionConfiguredDefaultSource {
   read(): Promise<ModelSelection | undefined>;
+  readWorkflowDefault?(): Promise<ModelSelection | undefined>;
+  saveConfiguredDefault?(
+    selection: ModelSelection | undefined,
+  ): Promise<ModelSelection | undefined>;
+  saveConfiguredWorkflowDefault?(
+    selection: ModelSelection | undefined,
+  ): Promise<ModelSelection | undefined>;
   onDidChange?(listener: () => void): () => void;
 }
 
@@ -242,10 +255,24 @@ export function createModelSelectionService(
     await ensureReady();
     if (disposed) throw new Error("ModelSelectionService 已 dispose");
     const configuredDefault = await configuredDefaultSource?.read();
+    const configuredWorkflowDefault = await configuredDefaultSource?.readWorkflowDefault?.();
     if (disposed) throw new Error("ModelSelectionService 已 dispose");
-    const base = facade.getView(configuredDefault);
+    const base = facade.getView(configuredDefault, undefined, undefined, configuredWorkflowDefault);
     if (revision < base.revision) revision = base.revision;
-    return facade.getView(configuredDefault, revision, input);
+    return facade.getView(configuredDefault, revision, input, configuredWorkflowDefault);
+  };
+  const normalizeConfiguredSelection = (
+    selection: ModelSelection | null | undefined,
+  ): ModelSelection | undefined => {
+    // JSON-RPC 会把数组里的 undefined 序列化成 null；清空默认值的两种形状同一语义。
+    if (selection === undefined || selection === null) return undefined;
+    const probe = facade.getView(undefined, undefined, { selection });
+    if (!probe.effectiveSelection || probe.selectionIssue !== undefined) {
+      throw new Error(
+        probe.selectionIssue ? `模型选择不可用（${probe.selectionIssue}）` : "模型选择不可用",
+      );
+    }
+    return probe.effectiveSelection;
   };
   const emit = (): void => {
     if (disposed) return;
@@ -273,6 +300,28 @@ export function createModelSelectionService(
       return { dispose: () => listeners.delete(listener) };
     },
     getView,
+    saveConfiguredDefault: async (selection) => {
+      await ensureReady();
+      if (disposed) throw new Error("ModelSelectionService 已 dispose");
+      if (!configuredDefaultSource?.saveConfiguredDefault) {
+        throw new Error("当前 Environment 未装配默认模型保存能力");
+      }
+      await configuredDefaultSource.saveConfiguredDefault(normalizeConfiguredSelection(selection));
+      revision += 1;
+      return getView();
+    },
+    saveConfiguredWorkflowDefault: async (selection) => {
+      await ensureReady();
+      if (disposed) throw new Error("ModelSelectionService 已 dispose");
+      if (!configuredDefaultSource?.saveConfiguredWorkflowDefault) {
+        throw new Error("当前 Environment 未装配默认工作流模型保存能力");
+      }
+      await configuredDefaultSource.saveConfiguredWorkflowDefault(
+        normalizeConfiguredSelection(selection),
+      );
+      revision += 1;
+      return getView();
+    },
     dispose() {
       if (disposed) return;
       disposed = true;

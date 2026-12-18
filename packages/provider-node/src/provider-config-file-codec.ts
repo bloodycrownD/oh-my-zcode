@@ -24,6 +24,7 @@ const storedProviderConfigSchema = z
         providerConfigRules: z.unknown(),
         modelConfigRules: z.unknown(),
         defaultModelSelection: modelSelectionSchema.optional(),
+        defaultWorkflowModelSelection: modelSelectionSchema.optional(),
       })
       .strict(),
   })
@@ -78,6 +79,9 @@ export function decodeProviderConfigFile(input: unknown): ProviderConfigLayerUpd
     ...(parsed.config.defaultModelSelection === undefined
       ? {}
       : { defaultModelSelection: parsed.config.defaultModelSelection }),
+    ...(parsed.config.defaultWorkflowModelSelection === undefined
+      ? {}
+      : { defaultWorkflowModelSelection: parsed.config.defaultWorkflowModelSelection }),
   });
 }
 
@@ -119,6 +123,9 @@ export function encodeProviderConfigFile(update: ProviderConfigLayerUpdate) {
       ...(update.defaultModelSelection === undefined
         ? {}
         : { defaultModelSelection: update.defaultModelSelection }),
+      ...(update.defaultWorkflowModelSelection === undefined
+        ? {}
+        : { defaultWorkflowModelSelection: update.defaultWorkflowModelSelection }),
     },
   };
 }

@@ -41,6 +41,7 @@ export const providerProvisioningPersonalConfigSchema = z
       .strict(),
     providerOrder: z.array(nonEmptyString).optional(),
     defaultModelSelection: modelSelectionSchema.optional(),
+    defaultWorkflowModelSelection: modelSelectionSchema.optional(),
   })
   .strict();
 

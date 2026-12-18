@@ -39,6 +39,9 @@ import {
 } from "@zcode/contracts";
 import { collectDisabledPaths } from "../skill-command-overrides.js";
 import type { PrepareUserExecutionBoundary, ZCodeAppOptions } from "./types.js";
+import { resolveConfiguredWorkflowModelSelectionOf } from "./types.js";
+import { normalizeWorkflowDefaultSelection } from "./workflow-actor-model.js";
+import type { ModelSelection } from "@zcode/shared/model-selection";
 import { createWorkflowMethods, type WorkflowFacade } from "./workflow-methods.js";
 
 interface CreateWorkflowFacadeDeps {
@@ -96,9 +99,14 @@ export function createWorkflowFacade(deps: CreateWorkflowFacadeDeps): WorkflowFa
         sessionId: childSessionId,
       });
       const parentSelection = deps.runtime.getSessionModelSelection();
+      const modelSelection =
+        normalizeWorkflowDefaultSelection(
+          resolveConfiguredWorkflowModelSelectionOf(deps.appOptions),
+          deps.appOptions.providerRegistry,
+        ) ?? parentSelection;
       await request.onChildSessionStarted?.({
-        model: parentSelection
-          ? `${parentSelection.providerId}/${parentSelection.modelId}`
+        model: modelSelection
+          ? `${modelSelection.providerId}/${modelSelection.modelId}`
           : undefined,
         sessionId: childSessionId,
         traceId: childTraceContext.traceId,
@@ -107,6 +115,7 @@ export function createWorkflowFacade(deps: CreateWorkflowFacadeDeps): WorkflowFa
         childSessionId,
         childTraceContext,
         workflowKind,
+        modelSelection,
       });
       const unsubscribe = request.onEvent
         ? childRuntime.subscribeEvents({ onSessionEvent: request.onEvent })
@@ -278,6 +287,7 @@ function createWorkflowChildRuntime(
     childSessionId: SessionId;
     childTraceContext: TraceContext;
     workflowKind: string;
+    modelSelection: ModelSelection | undefined;
   },
 ): AgentRuntime {
   return new AgentRuntime(
@@ -286,7 +296,7 @@ function createWorkflowChildRuntime(
       ...deps.runtimeConfig,
       agentName: options.workflowKind === "expert" ? "zcode-expert" : "zcode-workflow",
       mode: "yolo",
-      modelSelection: deps.runtime.getSessionModelSelection(),
+      modelSelection: options.modelSelection,
       parentSessionId: deps.sessionId,
       taskType: "workflow_child",
       workingDirectory: deps.workingDirectory,

@@ -39,7 +39,7 @@ const LIST_MODELS_DESCRIPTION = [
   "",
   "- Each row's `id` (`providerId/modelId`) pastes verbatim into the `subagent_model` field of CreateWorkflow or AmendWorkflow. Append `$<level>` to pick a reasoning level from that row's `reasoningLevels`.",
   "- This tool does NOT change the model you are running on. The session model is the user's choice and only the user changes it; `subagent_model` only moves the workflow's subagents.",
-  "- The model the session is on right now is marked `[current]` — setting the subagents to that one is the same as omitting the field.",
+  "- The model the session is on right now is marked `[current]`; when no default workflow model is configured, omitting `subagent_model` runs subagents on it.",
   "- A row marked `disabled` cannot be used (no API key, disabled by policy). Resolve that with the user rather than picking around it silently.",
 ].join("\n");
 
@@ -53,7 +53,7 @@ function modelCatalogUnavailableFailure(): ToolHandlerFailure {
     result: false,
     errorCode: LIST_MODELS_ERROR_CODE.CATALOG_UNAVAILABLE,
     message:
-      "model_catalog_unavailable: this session cannot list models — the host did not provide a model catalog. This is a capability gap, not an empty configuration. Omit `subagent_model` on CreateWorkflow and AmendWorkflow; the workflow's subagents will run on the session model.",
+      "model_catalog_unavailable: this session cannot list models — the host did not provide a model catalog. This is a capability gap, not an empty configuration. Omit `subagent_model` on CreateWorkflow and AmendWorkflow; the workflow's subagents will run on the default workflow model, or the session model when none is configured.",
   };
 }
 
@@ -103,7 +103,7 @@ function formatListModelsModelContent(output: unknown): ModelMessageContent {
     // 「一个都没配」必须说成一句话：空容器容易被读成「工具没答上来」。
     return [
       '<models count="0">',
-      "No models are configured on this host. Omit `subagent_model`: the workflow's subagents run on the session model.",
+      "No models are configured on this host. Omit `subagent_model`: the workflow's subagents run on the default workflow model, or the session model when none is configured.",
       "</models>",
     ].join("\n");
   }

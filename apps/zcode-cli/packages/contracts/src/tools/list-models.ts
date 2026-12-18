@@ -49,8 +49,8 @@ export type ListModelsEntry = z.infer<typeof ListModelsEntrySchema>;
 export const ListModelsOutputSchema = z
   .object({
     /**
-     * 会话此刻用的模型（规范形）。**只是坐标，不是推荐**：子代理省略 `subagent_model` 时跑的
-     * 就是它，所以"把子代理设成这一个"等于什么都不做。目录里一条都对不上时缺席。
+     * 会话此刻用的模型（规范形）。**只是坐标，不是推荐**：未配置默认工作流模型时，子代理
+     * 省略 `subagent_model` 跑的就是它。目录里一条都对不上时缺席。
      */
     current: z.string().optional(),
     models: z.array(ListModelsEntrySchema),

@@ -135,7 +135,8 @@ const CreateWorkflowModelInputSchema = z
      * 本 run 子代理跑在哪个模型上。与
      * `max_concurrency` 同族：模型面收一个宽松的字符串，`resolveInput` 经模型目录端口解析成
      * 规范形 `providerId/modelId[$reasoningLevel]`——确认窗与 handler 读到的就是将要生效的值，
-     * 解不出来在开窗**之前**就作为业务失败退回。主代理自己恒留在会话模型上；缺席即子代理也是。
+     * 解不出来在开窗**之前**就作为业务失败退回。主代理自己恒留在会话模型上；缺席时子代理使用
+     * 设置里的默认工作流模型（未设置则跟随会话模型）。
      */
     subagent_model: z
       .string()
@@ -143,7 +144,7 @@ const CreateWorkflowModelInputSchema = z
       .min(1)
       .optional()
       .describe(
-        "Model for the subagents (`providerId/modelId` or a model id). Only when the user asks; you stay on the session model.",
+        "Model for the subagents (`providerId/modelId` or a model id). Only when the user asks; omit to use the configured default workflow model (falling back to the session model).",
       ),
     // 修订续跑不在这里：它是 `AmendWorkflow` 的工作（amend-workflow.ts）。`.strict()` 让旧写法 `resume_from` 成为可见的 schema 错误，
     // 而不是被静默忽略后变成一次全价重跑。

@@ -5,13 +5,14 @@
 // persona 的模型档位（`model?: "main" | "lite"`）已退场。宿主在 provider 重构后没有 lite 模型来源，
 // "lite" 与 "main" 早已同路——继承父会话当前模型。
 //
-// 于是本模块只回答一个问题：**这个 actor 的会话该跑在哪个模型上**。三个来源按优先级排：
-// 本 run 的 `subagentModel`（`CreateWorkflow` / `AmendWorkflow` 的 `subagent_model`）> resume pin（journal 里上一次实际跑的模型）> 父会话当前模型。
+// 于是本模块只回答一个问题：**这个 actor 的会话该跑在哪个模型上**。四个来源按优先级排：
+// 本 run 的 `subagentModel`（`CreateWorkflow` / `AmendWorkflow` 的 `subagent_model`）> resume pin（journal 里上一次实际跑的模型）> 配置的默认工作流模型 > 父会话当前模型。
 // 与 workflow-actor-tools.ts 是同一个接缝上的姊妹模块：一个给出工具面，一个给出模型面，
 // 都由 driver 侧的 runtime 工厂在造 AgentRuntime 时展开。
 
 import type { ModelSelection } from "@zcode/shared/model-selection";
 import { parseProviderQualifiedModelSelection } from "./provider-registry-selection.js";
+import type { ProviderRegistryModelSource } from "./provider-registry-model-runtime.js";
 
 /** 解析模型面需要的宿主侧事实。 */
 interface WorkflowActorModelHost {
@@ -30,6 +31,12 @@ interface WorkflowActorModelHost {
    * 缺省（见下面的函数注释）。主代理不受它影响——它只描述子代理。
    */
   runSelection?: ModelSelection | undefined;
+  /**
+   * 常规设置里配置的「默认工作流模型」；未配置即缺席。位置在 run 选择和 resume pin
+   * 之下、父会话当前模型之上：新 run 省略 `subagent_model` 时使用它，resume 仍钉住
+   * 上一次实际跑的模型。
+   */
+  defaultSelection?: ModelSelection | undefined;
 }
 
 /** AgentRuntimeConfig 的模型面切片。 */
@@ -65,15 +72,16 @@ export class WorkflowActorPinnedModelError extends Error {
  * `pinnedModel` 是这个 actor 在 journal 里记下的 `resolvedModel`（`providerId/modelId`），
  * 只有 resume（含 amend-resume 从前驱承袭的种子）会带上它。
  *
- * 优先级：**本 run 的 `subagentModel` > resume pin > 父会话当前模型**。
+ * 优先级：**本 run 的 `subagentModel` > resume pin > 默认工作流模型 > 父会话当前模型**。
  *
- * | run 选择 | pin | 解析结果 |
- * |---|---|---|
- * | 有 | 任意（含畸形，不解析） | 覆盖成 run 选择（整条，含 reasoning 档位） |
- * | 无 | 无 | 不覆盖（父会话当前模型） |
- * | 无 | = 父会话当前模型 | 不覆盖（钉的就是现在的主模型） |
- * | 无 | ≠ 父会话当前模型 | 覆盖成 pin 解析出的选择 |
- * | 无 | 畸形（缺 provider 段） | {@link WorkflowActorPinnedModelError} |
+ * | run 选择 | pin | 默认工作流模型 | 解析结果 |
+ * |---|---|---|---|
+ * | 有 | 任意（含畸形，不解析） | 任意 | 覆盖成 run 选择（整条，含 reasoning 档位） |
+ * | 无 | 无 | 无 | 不覆盖（父会话当前模型） |
+ * | 无 | 无 | 有 | 覆盖成默认工作流模型（与父会话同身份时不覆盖） |
+ * | 无 | = 父会话当前模型 | 任意 | 不覆盖（钉的就是现在的主模型） |
+ * | 无 | ≠ 父会话当前模型 | 任意 | 覆盖成 pin 解析出的选择 |
+ * | 无 | 畸形（缺 provider 段） | 任意 | {@link WorkflowActorPinnedModelError} |
  *
  * **省略即继承，显式值即替换。** resume / amend 的 `resolveInput` 对 `subagentModel` 与
  * `max_concurrency` 已经是这条规则；pin 是同一条规则用在**隐式缺省**上：一个没有 `subagentModel`
@@ -111,17 +119,53 @@ export function workflowActorModelPolicy(
   if (host.runSelection !== undefined) {
     return { configOverrides: { modelSelection: host.runSelection } };
   }
-  if (pinnedModel === undefined) return { configOverrides: {} };
-  const pinned = parsePinnedModel(pinnedModel);
-  // 钉的就是父会话现在的模型：交给 child runtime 的基线自己表达。「不覆盖」是**更强**的
-  // 表达——基线连 reasoning 选项一起继承，而按身份覆盖会把选项换成一个少了 options 的等价物。
-  if (host.parentSelection !== undefined && sameModelIdentity(pinned, host.parentSelection)) {
-    return { configOverrides: {} };
+  if (pinnedModel !== undefined) {
+    const pinned = parsePinnedModel(pinnedModel);
+    // 钉的就是父会话现在的模型：交给 child runtime 的基线自己表达。「不覆盖」是**更强**的
+    // 表达——基线连 reasoning 选项一起继承，而按身份覆盖会把选项换成一个少了 options 的等价物。
+    if (host.parentSelection !== undefined && sameModelIdentity(pinned, host.parentSelection)) {
+      return { configOverrides: {} };
+    }
+    // 父会话在两次运行之间换了主模型。仍然钉住 pin——静默换模型正是 pin 要防的事；要换，
+    // 走 AmendWorkflow 的 subagent_model（上面那一支）。
+    // reasoning 选项在这条路径上不重算：pin 守的是**模型身份**（providerId/modelId），journal 里也只记这两段。
+    return { configOverrides: { modelSelection: pinned } };
   }
-  // 父会话在两次运行之间换了主模型。仍然钉住 pin——静默换模型正是 pin 要防的事；要换，
-  // 走 AmendWorkflow 的 subagent_model（上面那一支）。
-  // reasoning 选项在这条路径上不重算：pin 守的是**模型身份**（providerId/modelId），journal 里也只记这两段。
-  return { configOverrides: { modelSelection: pinned } };
+  if (host.defaultSelection !== undefined) {
+    // 默认工作流模型与父会话同身份时交给基线继承，避免用少了 options 的身份覆盖父会话的完整选择。
+    if (
+      host.parentSelection !== undefined &&
+      sameModelIdentity(host.defaultSelection, host.parentSelection)
+    ) {
+      return { configOverrides: {} };
+    }
+    return { configOverrides: { modelSelection: host.defaultSelection } };
+  }
+  return { configOverrides: {} };
+}
+
+/**
+ * 把配置里的默认工作流模型补全成可执行选择；模型已删除或档位不合法时返回 undefined，
+ * 让调用方回落父会话模型，而不是让每个 workflow actor 在第一次 ask 时失败。
+ */
+export function normalizeWorkflowDefaultSelection(
+  selection: ModelSelection | undefined,
+  registry: Pick<ProviderRegistryModelSource, "getModel" | "validateSelection">,
+): ModelSelection | undefined {
+  if (selection === undefined) return undefined;
+  if (registry.validateSelection(selection).ok) return selection;
+  const model = registry.getModel(selection.providerId, selection.modelId);
+  const values = model?.config.optionSpecs.reasoningLevel.values;
+  if (!values || values.length === 0) return undefined;
+  const requested = selection.options?.reasoningLevel;
+  const reasoningLevel = requested !== undefined && values.includes(requested) ? requested : values.at(-1);
+  if (reasoningLevel === undefined) return undefined;
+  const completed: ModelSelection = {
+    providerId: selection.providerId,
+    modelId: selection.modelId,
+    options: { ...selection.options, reasoningLevel },
+  };
+  return registry.validateSelection(completed).ok ? completed : undefined;
 }
 
 /** pin 比对只看身份两段：journal 只记 `providerId/modelId`，options 不是身份的一部分。 */

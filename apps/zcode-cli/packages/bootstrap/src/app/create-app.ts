@@ -52,7 +52,10 @@ import type {
   ZCodeApp,
   ZCodeAppOptions,
 } from "./types.js";
-import { resolveConfiguredDefaultModelSelectionOf } from "./types.js";
+import {
+  resolveConfiguredDefaultModelSelectionOf,
+  resolveConfiguredWorkflowModelSelectionOf,
+} from "./types.js";
 import {
   createConfigCliOverrides,
   isMessageEnabled,
@@ -90,7 +93,10 @@ import { composeMagicContextUsageSink } from "./magic-context-usage-sink.js";
 import { magicContextWorkflowChildRuntimeDeps } from "./magic-context-child-runtime.js";
 import { createDynamicWorkflowRunProgressSink } from "./dynamic-workflow-run-progress-sink.js";
 import { createScriptWorkflowAgentRuntime } from "./script-workflow-child-runtime.js";
-import { workflowActorModelPolicy } from "./workflow-actor-model.js";
+import {
+  normalizeWorkflowDefaultSelection,
+  workflowActorModelPolicy,
+} from "./workflow-actor-model.js";
 import { workflowActorToolPolicy } from "./workflow-actor-tools.js";
 import {
   createNodeReplBrowserBroker,
@@ -706,14 +712,19 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
                   // 表达（request.opts.tools 只有 allowlist）。
                   ...workflowActorToolPolicy(),
                   // 模型面：`runSubagentModel` 是本 run 自己的选择（`subagent_model`），在场时整条
-                  // 覆盖，排在 pin 之上——主代理不受它影响。没有它也没有 pin 就不覆盖——child runtime
-                  // 的基线本就是父会话当前模型（工厂的基线，见 script-workflow-child-runtime.ts）。
+                  // 覆盖，排在 pin 之上——主代理不受它影响。没有它也没有 pin 时，配置的默认工作流
+                  // 模型接管；两者都缺席才继承父会话当前模型（工厂的基线，见
+                  // script-workflow-child-runtime.ts）。
                   // resume 带来的 pin 钉住上一次实际跑的模型（persona 冻结不变式的持久化那一半，见
                   // workflow-actor-model.ts 的优先级表）；parentSelection 取父会话**当前**的选择，
                   // 与工厂基线同源，pin 比对才不会漂移。
                   ...workflowActorModelPolicy(
                     {
                       parentSelection: getRuntime().getSessionModelSelection(),
+                      defaultSelection: normalizeWorkflowDefaultSelection(
+                        resolveConfiguredWorkflowModelSelectionOf(options),
+                        options.providerRegistry,
+                      ),
                       ...(runSubagentModel === undefined ? {} : { runSelection: runSubagentModel }),
                     },
                     pinnedModel,

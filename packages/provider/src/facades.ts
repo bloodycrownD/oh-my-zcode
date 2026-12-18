@@ -200,6 +200,8 @@ export interface ModelSelectionView extends Partial<EffectiveModelSelectionResul
   readonly revision: number;
   readonly providers: readonly ModelSelectionProviderView[];
   readonly preferredSelection?: ModelSelection;
+  readonly configuredDefaultSelection?: ModelSelection;
+  readonly configuredWorkflowDefaultSelection?: ModelSelection;
 }
 
 export class ProviderSettingsFacade {
@@ -514,6 +516,7 @@ export class ModelSelectionFacade {
     configuredDefault?: ModelSelection,
     revision?: number,
     input?: ModelSelectionViewInput,
+    configuredWorkflowDefault?: ModelSelection,
   ): ModelSelectionView {
     // FORK（D-4）：账号事实与候选从同一已应用快照读取；不把最新 Settings 配给旧 Registry。
     const snapshot = input ? requireSnapshot(this.#source) : this.#source.getSnapshot();
@@ -543,6 +546,15 @@ export class ModelSelectionFacade {
           .map(projectModelSelectionProviderView),
       ),
       ...(initial.source === "none" ? {} : { preferredSelection: initial.selection }),
+      ...(configuredDefault === undefined
+        ? {}
+        : { configuredDefaultSelection: freezeConfiguredSelection(configuredDefault) }),
+      ...(configuredWorkflowDefault === undefined
+        ? {}
+        : {
+            configuredWorkflowDefaultSelection:
+              freezeConfiguredSelection(configuredWorkflowDefault),
+          }),
       ...(input
         ? resolveEffectiveModelSelection({
             selection: input.selection,
@@ -556,6 +568,14 @@ export class ModelSelectionFacade {
   onDidChange(listener: (view: ModelSelectionView) => void): () => void {
     return this.#source.onDidChange(() => listener(this.getView()));
   }
+}
+
+function freezeConfiguredSelection(selection: ModelSelection): ModelSelection {
+  return Object.freeze({
+    providerId: selection.providerId,
+    modelId: selection.modelId,
+    ...(selection.options ? { options: Object.freeze({ ...selection.options }) } : {}),
+  });
 }
 
 /** 把一个已进入 Registry 的 Provider 投影为标准模型选择候选。调用方负责产品作用域。 */

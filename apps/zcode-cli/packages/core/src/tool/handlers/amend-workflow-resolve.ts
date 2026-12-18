@@ -194,7 +194,7 @@ function resolveAmendSubagentModel(
   // 诊断丢给它，它会以为自己传错了参数，然后原样重试。
   return subagentModelFailure(
     choice.inherited
-      ? `This amend inherited the predecessor run's subagent model (\`${choice.text}\`), which is no longer usable. ${choice.message}\n\nPass \`subagent_model: null\` to run the revision on the session model instead.`
+      ? `This amend inherited the predecessor run's subagent model (\`${choice.text}\`), which is no longer usable. ${choice.message}\n\nPass \`subagent_model: null\` to run the revision on the default workflow model (falling back to the session model) instead.`
       : choice.message,
   );
 }

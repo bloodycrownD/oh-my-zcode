@@ -27,6 +27,7 @@ export interface ProviderConfigLayerSnapshot {
   readonly models: ModelConfigRules;
   readonly providerOrder?: readonly ProviderId[];
   readonly defaultModelSelection?: ModelSelection;
+  readonly defaultWorkflowModelSelection?: ModelSelection;
 }
 
 export interface ProviderConfigLayerUpdate {
@@ -35,6 +36,7 @@ export interface ProviderConfigLayerUpdate {
   readonly models: ModelConfigRules;
   readonly providerOrder?: readonly ProviderId[];
   readonly defaultModelSelection?: ModelSelection;
+  readonly defaultWorkflowModelSelection?: ModelSelection;
 }
 
 export interface PersonalProviderConfigRepository extends ProviderSource<ProviderConfigLayerSnapshot> {
@@ -562,6 +564,7 @@ export class ProviderConfigService implements ProviderSource<ProviderConfigSnaps
     return this.#personalRepository.update((current) => ({
       // Provider/Model/排序只修改自己的成员，不能因共用文件清掉默认选择。
       defaultModelSelection: current.defaultModelSelection,
+      defaultWorkflowModelSelection: current.defaultWorkflowModelSelection,
       ...transform(current),
     }));
   }

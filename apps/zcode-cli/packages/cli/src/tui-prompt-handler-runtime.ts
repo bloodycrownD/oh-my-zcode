@@ -68,10 +68,14 @@ export async function prepareTuiAppRuntime(
   const configuredDefaultModelSelection = providerRegistryRuntime?.modelSelectionConfigRepository
     ? await providerRegistryRuntime.modelSelectionConfigRepository.read()
     : providerRegistryRuntime?.configuredDefaultModelSelection;
+  const configuredWorkflowModelSelection = providerRegistryRuntime?.modelSelectionConfigRepository
+    ? await providerRegistryRuntime.modelSelectionConfigRepository.readWorkflowDefault()
+    : providerRegistryRuntime?.configuredWorkflowModelSelection;
 
   return {
     env,
     configuredDefaultModelSelection,
+    configuredWorkflowModelSelection,
     createAppFactory,
     providerRegistryRuntime,
     sessionId,

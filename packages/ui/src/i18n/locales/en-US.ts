@@ -2140,6 +2140,17 @@ const enUS: Record<string, string> = {
   "settings.locale": "System language",
   "settings.localeDescription":
     "Choose the display language of the app UI; the agent's system prompt language follows it.",
+  "settings.defaultSessionModel": "Default session model",
+  "settings.defaultSessionModelDescription":
+    "Model preselected for new tasks; when unset, the first available model is used.",
+  "settings.defaultSessionModelAuto": "Auto (first available model)",
+  "settings.defaultWorkflowModel": "Default workflow model",
+  "settings.defaultWorkflowModelDescription":
+    "Model used by dynamic workflow subagents by default; when unset, it follows the current session model.",
+  "settings.defaultWorkflowModelInherit": "Follow session model",
+  "settings.defaultModelUnavailable":
+    "The selected model is currently unavailable. Choose another one.",
+  "settings.defaultModelSaveFailed": "Failed to save the default model.",
   "settings.terminalProfile": "Inherit system terminal profile",
   "settings.terminalProfileDescription":
     "When launching the built-in terminal, inherit login shell environment, proxy, Kubernetes variables, and local terminal font when possible.",

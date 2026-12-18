@@ -167,6 +167,10 @@ export interface ZCodeAppOptions {
    * 静态值本就是当次进程的最新读）。
    */
   resolveConfiguredDefaultModelSelection?: () => ModelSelection | undefined;
+  /** 工作流子代理默认模型（未设置时跟随父会话当前模型）。 */
+  configuredWorkflowModelSelection?: ModelSelection;
+  /** 与默认会话模型同规的活读取入，供长驻进程在设置变更后立即影响后续 workflow run。 */
+  resolveConfiguredWorkflowModelSelection?: () => ModelSelection | undefined;
   modelIoFullRetentionEnabled?: boolean;
   loggerFactory?: LoggerFactory;
   officialPluginRoots?: string[];
@@ -237,6 +241,16 @@ export function resolveConfiguredDefaultModelSelectionOf(options: {
 }): ModelSelection | undefined {
   return (
     options.resolveConfiguredDefaultModelSelection?.() ?? options.configuredDefaultModelSelection
+  );
+}
+
+/** 默认工作流模型的同款活读回落：accessor 优先 → 静态字段 → undefined。 */
+export function resolveConfiguredWorkflowModelSelectionOf(options: {
+  configuredWorkflowModelSelection?: ModelSelection;
+  resolveConfiguredWorkflowModelSelection?: () => ModelSelection | undefined;
+}): ModelSelection | undefined {
+  return (
+    options.resolveConfiguredWorkflowModelSelection?.() ?? options.configuredWorkflowModelSelection
   );
 }
 

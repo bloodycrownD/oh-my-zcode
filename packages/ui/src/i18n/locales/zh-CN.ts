@@ -2007,6 +2007,16 @@ const zhCN: Record<string, string> = {
   "settings.systemDescription": "这些设置会影响当前窗口的显示与交互。",
   "settings.locale": "系统语言",
   "settings.localeDescription": "选择界面语言；agent 系统提示词的语言会跟随该设置。",
+  "settings.defaultSessionModel": "默认会话模型",
+  "settings.defaultSessionModelDescription":
+    "新建任务时默认选中的模型；不设置则使用第一个可用模型。",
+  "settings.defaultSessionModelAuto": "自动（第一个可用模型）",
+  "settings.defaultWorkflowModel": "默认工作流模型",
+  "settings.defaultWorkflowModelDescription":
+    "动态工作流里的子代理默认使用的模型；不设置则跟随当前会话模型。",
+  "settings.defaultWorkflowModelInherit": "跟随会话模型",
+  "settings.defaultModelUnavailable": "所选模型当前不可用，请重新选择。",
+  "settings.defaultModelSaveFailed": "保存默认模型失败。",
   "settings.terminalProfile": "继承系统终端 Profile",
   "settings.terminalProfileDescription":
     "启动内置终端时尽量继承登录 shell 环境、代理、Kube 变量和本机终端字体。",

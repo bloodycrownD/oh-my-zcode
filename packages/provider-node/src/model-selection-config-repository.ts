@@ -19,6 +19,11 @@ export class NodeModelSelectionConfigRepository {
     return (await this.#personal.read()).defaultModelSelection;
   }
 
+  async readWorkflowDefault(): Promise<ModelSelection | undefined> {
+    this.#assertNotDisposed();
+    return (await this.#personal.read()).defaultWorkflowModelSelection;
+  }
+
   async saveConfiguredDefault(
     selection: ModelSelection | undefined,
   ): Promise<ModelSelection | undefined> {
@@ -28,6 +33,17 @@ export class NodeModelSelectionConfigRepository {
       defaultModelSelection: selection,
     }));
     return snapshot.defaultModelSelection;
+  }
+
+  async saveConfiguredWorkflowDefault(
+    selection: ModelSelection | undefined,
+  ): Promise<ModelSelection | undefined> {
+    this.#assertNotDisposed();
+    const snapshot = await this.#personal.update((current) => ({
+      ...current,
+      defaultWorkflowModelSelection: selection,
+    }));
+    return snapshot.defaultWorkflowModelSelection;
   }
 
   onDidChange(listener: (reason: string) => void): () => void {

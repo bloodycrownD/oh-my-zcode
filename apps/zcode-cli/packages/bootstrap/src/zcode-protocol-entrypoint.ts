@@ -61,11 +61,15 @@ function applyProtocolProviderRegistry(
   options: Omit<ZCodeAppOptions, "providerRegistry">,
   providerRegistry: ZCodeAppOptions["providerRegistry"],
   resolveConfiguredDefaultModelSelection?: () => ModelSelection | undefined,
+  resolveConfiguredWorkflowModelSelection?: () => ModelSelection | undefined,
 ): ZCodeAppOptions {
   return {
     ...options,
     providerRegistry,
     ...(resolveConfiguredDefaultModelSelection ? { resolveConfiguredDefaultModelSelection } : {}),
+    ...(resolveConfiguredWorkflowModelSelection
+      ? { resolveConfiguredWorkflowModelSelection }
+      : {}),
   };
 }
 
@@ -192,6 +196,7 @@ export async function runZCodeProtocolAgent(
             // ①默认模型实时（spec 1f）：活读进程级缓存的同步 getter；写死
             // startup 快照会让桌面长驻进程里的默认模型变更永远不生效。
             () => activeProviderRegistryRuntime.getConfiguredDefaultModelSelection(),
+            () => activeProviderRegistryRuntime.getConfiguredWorkflowModelSelection(),
           ),
           // A8（agent-lang-trace-usage-batch / Step 4）：Host 探明的界面语言随冷启动
           // options 进来后，经本闭包透传给每个新建 app——runtime-config 只认

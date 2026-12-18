@@ -130,6 +130,7 @@ export function createTuiSubmitPrompt(
     const {
       env,
       configuredDefaultModelSelection,
+      configuredWorkflowModelSelection,
       createAppFactory,
       providerRegistryRuntime,
       sessionId,
@@ -150,6 +151,7 @@ export function createTuiSubmitPrompt(
         projectConfigPath: deps.projectConfigPath,
         providerRegistry: providerRegistryRuntime.runtime.registryService,
         configuredDefaultModelSelection,
+        configuredWorkflowModelSelection,
         resume: sessionId !== undefined,
         runtimeConfig: {
           ...(modeState.override ? { mode: modeState.override } : {}),

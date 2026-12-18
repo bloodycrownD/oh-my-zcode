@@ -61,8 +61,17 @@ const { createSessionFacade } = await import(
   new URL("../src/app/session-facade.ts", import.meta.url).href
 );
 const { createConfig } = await import("@zcode/adapters/config");
-const { resolveConfiguredDefaultModelSelectionOf } = await import(
-  new URL("../src/app/types.ts", import.meta.url).href
+const { resolveConfiguredDefaultModelSelectionOf, resolveConfiguredWorkflowModelSelectionOf } =
+  await import(new URL("../src/app/types.ts", import.meta.url).href);
+const { workflowActorModelPolicy, normalizeWorkflowDefaultSelection } = await import(
+  new URL("../src/app/workflow-actor-model.ts", import.meta.url).href
+);
+const { createNodeModelSelectionFacade } = await import("@zcode/provider-node");
+const { createModelSelectionService } = await import(
+  new URL(
+    "../../../../../packages/services/src/model-provider/providerFacadeServices.ts",
+    import.meta.url,
+  ).href
 );
 
 process.on("exit", (code) => {
@@ -79,6 +88,7 @@ process.on("exit", (code) => {
 const PROVIDER_ID = "te3-personal";
 const MODEL_INITIAL = "model-initial";
 const MODEL_UPDATED = "model-updated";
+const MODEL_WORKFLOW = "model-workflow";
 const REASONING_LEVEL = "high";
 const SESSION_ID = "ses_te3";
 
@@ -142,13 +152,13 @@ function createProviderRule() {
       group: "standard-personal",
       access: Object.freeze({ type: "api-key", apiKey: "te3-only-key" }),
       api: Object.freeze({ type: "anthropic-messages", baseUrl: "https://te3.invalid/v1" }),
-      personalModelIds: Object.freeze([MODEL_INITIAL, MODEL_UPDATED]),
+      personalModelIds: Object.freeze([MODEL_INITIAL, MODEL_UPDATED, MODEL_WORKFLOW]),
       visibility: "visible",
     }),
   });
 }
 
-function createPersonalConfigFile(defaultModelSelection) {
+function createPersonalConfigFile(defaultModelSelection, defaultWorkflowModelSelection) {
   return Object.freeze({
     schemaVersion: 1,
     config: Object.freeze({
@@ -165,10 +175,18 @@ function createPersonalConfigFile(defaultModelSelection) {
             modelId: MODEL_UPDATED,
             config: createModelConfig(),
           }),
+          Object.freeze({
+            providerId: PROVIDER_ID,
+            modelId: MODEL_WORKFLOW,
+            config: createModelConfig(),
+          }),
         ]),
         manualProviderModelRules: Object.freeze([]),
       }),
       ...(defaultModelSelection ? { defaultModelSelection } : {}),
+      ...(defaultWorkflowModelSelection
+        ? { defaultWorkflowModelSelection }
+        : {}),
     }),
   });
 }
@@ -183,6 +201,7 @@ function selectionOf(modelId) {
 
 const INITIAL_SELECTION = selectionOf(MODEL_INITIAL);
 const UPDATED_SELECTION = selectionOf(MODEL_UPDATED);
+const WORKFLOW_SELECTION = selectionOf(MODEL_WORKFLOW);
 
 /** 原子写：personal repository 的轮询在锁外观察文件，绝不能看到写一半的 JSON。 */
 function writeJsonAtomically(filePath, value) {
@@ -197,6 +216,14 @@ function writePersonalConfigExternally(defaultModelSelection) {
   writeJsonAtomically(personalFilePath, {
     ...current,
     config: { ...current.config, defaultModelSelection },
+  });
+}
+
+function writeWorkflowDefaultExternally(defaultWorkflowModelSelection) {
+  const current = JSON.parse(readFileSync(personalFilePath, "utf8"));
+  writeJsonAtomically(personalFilePath, {
+    ...current,
+    config: { ...current.config, defaultWorkflowModelSelection },
   });
 }
 
@@ -231,7 +258,7 @@ writeFileSync(builtinFilePath, `${JSON.stringify(MINIMAL_BUILTIN_RELEASE, null, 
 // 首次写入的形状无所谓：repository 首次 read 会把它规范化成同一种编码形态。
 writeFileSync(
   personalFilePath,
-  `${JSON.stringify(createPersonalConfigFile(INITIAL_SELECTION), null, 2)}\n`,
+  `${JSON.stringify(createPersonalConfigFile(INITIAL_SELECTION, WORKFLOW_SELECTION), null, 2)}\n`,
   "utf8",
 );
 
@@ -496,4 +523,177 @@ test("E3: 两者都缺席时返回 undefined", () => {
     undefined,
     "accessor 返回 undefined 同样不落到不存在的静态字段上",
   );
+});
+
+// ── F: 默认工作流模型 ────────────────────────────────────────────────────────
+
+test("F1: 启动后默认工作流模型静态快照与活读 getter 一致", () => {
+  const runtime = sharedRuntime;
+  assert.deepEqual(runtime.configuredWorkflowModelSelection, WORKFLOW_SELECTION);
+  assert.deepEqual(runtime.getConfiguredWorkflowModelSelection(), WORKFLOW_SELECTION);
+});
+
+test("F2: 外部改 defaultWorkflowModelSelection → 同步缓存跟随，默认会话模型不受影响", async () => {
+  const runtime = sharedRuntime;
+  const sessionBefore = runtime.getConfiguredDefaultModelSelection();
+  writeWorkflowDefaultExternally(UPDATED_SELECTION);
+  await waitFor(
+    () => runtime.getConfiguredWorkflowModelSelection()?.modelId === MODEL_UPDATED,
+    15_000,
+    "poll-changed 之后默认工作流模型缓存应更新",
+  );
+  assert.deepEqual(runtime.getConfiguredWorkflowModelSelection(), UPDATED_SELECTION);
+  assert.deepEqual(runtime.getConfiguredDefaultModelSelection(), sessionBefore);
+});
+
+test("F3: saveConfiguredWorkflowDefault → 缓存跟随，且不清掉默认会话模型", async () => {
+  const runtime = sharedRuntime;
+  const sessionBefore = runtime.getConfiguredDefaultModelSelection();
+  await runtime.modelSelectionConfigRepository.saveConfiguredWorkflowDefault(WORKFLOW_SELECTION);
+  await waitFor(
+    () => runtime.getConfiguredWorkflowModelSelection()?.modelId === MODEL_WORKFLOW,
+    5_000,
+    "updated 通知之后默认工作流模型缓存应更新",
+  );
+  assert.deepEqual(runtime.getConfiguredWorkflowModelSelection(), WORKFLOW_SELECTION);
+  assert.deepEqual(runtime.getConfiguredDefaultModelSelection(), sessionBefore);
+});
+
+test("F4: resolveConfiguredWorkflowModelSelectionOf 的 accessor/静态/空值语义", () => {
+  assert.equal(
+    resolveConfiguredWorkflowModelSelectionOf({
+      configuredWorkflowModelSelection: WORKFLOW_SELECTION,
+      resolveConfiguredWorkflowModelSelection: () => UPDATED_SELECTION,
+    }),
+    UPDATED_SELECTION,
+  );
+  assert.equal(
+    resolveConfiguredWorkflowModelSelectionOf({
+      configuredWorkflowModelSelection: WORKFLOW_SELECTION,
+    }),
+    WORKFLOW_SELECTION,
+  );
+  assert.equal(resolveConfiguredWorkflowModelSelectionOf({}), undefined);
+});
+
+test("F5: workflowActorModelPolicy 优先级：run > pin > 默认工作流模型 > 父会话模型", () => {
+  const parent = selectionOf(MODEL_INITIAL);
+  const defaultSelection = selectionOf(MODEL_WORKFLOW);
+  const runSelection = selectionOf(MODEL_UPDATED);
+  // 默认工作流模型生效
+  assert.deepEqual(
+    workflowActorModelPolicy({ parentSelection: parent, defaultSelection }).configOverrides,
+    { modelSelection: defaultSelection },
+  );
+  // 与父会话同身份时交给基线继承（保留完整 options）
+  assert.deepEqual(
+    workflowActorModelPolicy({
+      parentSelection: parent,
+      defaultSelection: selectionOf(MODEL_INITIAL),
+    }).configOverrides,
+    {},
+  );
+  // resume pin 优先于默认工作流模型
+  assert.deepEqual(
+    workflowActorModelPolicy(
+      { parentSelection: parent, defaultSelection },
+      `${PROVIDER_ID}/${MODEL_UPDATED}`,
+    ).configOverrides,
+    { modelSelection: parseProviderQualified(MODEL_UPDATED) },
+  );
+  // run 选择优先于 pin 与默认工作流模型
+  assert.deepEqual(
+    workflowActorModelPolicy(
+      { parentSelection: parent, defaultSelection, runSelection },
+      `${PROVIDER_ID}/${MODEL_WORKFLOW}`,
+    ).configOverrides,
+    { modelSelection: runSelection },
+  );
+  // 都没有时保持不覆盖（父会话基线）
+  assert.deepEqual(workflowActorModelPolicy({ parentSelection: parent }).configOverrides, {});
+});
+
+function parseProviderQualified(modelId) {
+  return { providerId: PROVIDER_ID, modelId };
+}
+
+test("F6: normalizeWorkflowDefaultSelection 为缺档位的配置补最高档，失效模型返回 undefined", () => {
+  const runtime = sharedRuntime;
+  assert.deepEqual(
+    normalizeWorkflowDefaultSelection(
+      { providerId: PROVIDER_ID, modelId: MODEL_WORKFLOW },
+      runtime.runtime.registryService,
+    ),
+    WORKFLOW_SELECTION,
+  );
+  assert.equal(
+    normalizeWorkflowDefaultSelection(
+      { providerId: PROVIDER_ID, modelId: "missing-model", options: { reasoningLevel: "high" } },
+      runtime.runtime.registryService,
+    ),
+    undefined,
+  );
+  assert.equal(
+    normalizeWorkflowDefaultSelection(undefined, runtime.runtime.registryService),
+    undefined,
+  );
+});
+
+test("F7: ModelSelectionFacade.getView 暴露两个 configured 默认选择", () => {
+  const runtime = sharedRuntime;
+  const facade = createNodeModelSelectionFacade(runtime.runtime.registryService);
+  const view = facade.getView(INITIAL_SELECTION, undefined, undefined, WORKFLOW_SELECTION);
+  assert.deepEqual(view.configuredDefaultSelection, INITIAL_SELECTION);
+  assert.deepEqual(view.configuredWorkflowDefaultSelection, WORKFLOW_SELECTION);
+  assert.equal(view.preferredSelection?.modelId, MODEL_INITIAL);
+});
+
+// ── G: ModelSelectionService 的设置读写（设置页 RPC 落点） ────────────────────
+
+test("G1: 保存/清空两个默认选择（含 RPC 的 null 形状）并校验无效选择被拒", async () => {
+  const runtime = sharedRuntime;
+  const facade = createNodeModelSelectionFacade(runtime.runtime.registryService);
+  const service = createModelSelectionService(
+    facade,
+    async () => {},
+    runtime.modelSelectionConfigRepository,
+  );
+  try {
+    const initialView = await service.getView();
+    assert.equal(initialView.configuredDefaultSelection?.modelId, MODEL_INITIAL);
+    assert.equal(initialView.configuredWorkflowDefaultSelection?.modelId, MODEL_WORKFLOW);
+
+    const savedView = await service.saveConfiguredDefault(UPDATED_SELECTION);
+    assert.equal(savedView.configuredDefaultSelection?.modelId, MODEL_UPDATED);
+    assert.equal(savedView.configuredWorkflowDefaultSelection?.modelId, MODEL_WORKFLOW);
+
+    // RPC 会把数组里的 undefined 序列化成 null；清空默认工作流模型必须走同一条路。
+    const clearedWorkflowView = await service.saveConfiguredWorkflowDefault(null);
+    assert.equal(clearedWorkflowView.configuredWorkflowDefaultSelection, undefined);
+    assert.equal(clearedWorkflowView.configuredDefaultSelection?.modelId, MODEL_UPDATED);
+    await waitFor(
+      () => runtime.getConfiguredWorkflowModelSelection() === undefined,
+      5_000,
+      "清空默认工作流模型后运行期缓存也应更新",
+    );
+
+    const clearedSessionView = await service.saveConfiguredDefault(undefined);
+    assert.equal(clearedSessionView.configuredDefaultSelection, undefined);
+    assert.equal(clearedSessionView.preferredSelection?.modelId, MODEL_INITIAL);
+    await waitFor(
+      () => runtime.getConfiguredDefaultModelSelection() === undefined,
+      5_000,
+      "清空默认会话模型后运行期缓存也应更新",
+    );
+
+    await assert.rejects(() =>
+      service.saveConfiguredDefault({
+        providerId: PROVIDER_ID,
+        modelId: "missing-model",
+        options: { reasoningLevel: REASONING_LEVEL },
+      }),
+    );
+  } finally {
+    service.dispose();
+  }
 });
