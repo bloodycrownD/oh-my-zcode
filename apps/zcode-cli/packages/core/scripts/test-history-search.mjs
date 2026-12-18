@@ -600,6 +600,58 @@ test("T-H7 read：revert 分支 meta 与 discarded/active 消息文件", async (
   assert.equal(missingDiscarded.status, "not_found");
 });
 
+test("T-H6/T-H7 discarded 无残留消息时按 not_found 处理", async () => {
+  const data = {
+    sessions: [
+      sessionInfo("sess_rev_empty", {
+        updated: BASE_TIME + 10,
+        title: "Revert without residual",
+        revert: {
+          messageID: "m1",
+          targetMessageID: "m1",
+          keptMessageIDs: ["m1"],
+          branchCutAfterMessageID: "m1",
+          branchGeneration: 1,
+        },
+      }),
+    ],
+    messagesBySession: {
+      sess_rev_empty: [
+        textMessage("sess_rev_empty", "user", "m1", "kept one"),
+        textMessage("sess_rev_empty", "assistant", "m2", "kept two"),
+      ],
+    },
+  };
+
+  const branches = await runList(data, { path: "/sessions/sess_rev_empty/branches" });
+  assert.equal(branches.status, "success");
+  assert.deepEqual(
+    branches.entries.map((entry) => entry.name),
+    ["gen-0001"],
+  );
+
+  const checks = [
+    () => runList(data, { path: "/sessions/sess_rev_empty/branches/discarded" }),
+    () => runRead(data, { path: "/sessions/sess_rev_empty/branches/discarded/meta.md" }),
+    () =>
+      runGlob(data, {
+        path: "/sessions/sess_rev_empty/branches/discarded",
+        pattern: "**/*.md",
+      }),
+    () =>
+      runGrep(data, {
+        path: "/sessions/sess_rev_empty/branches/discarded",
+        pattern: "kept",
+      }),
+  ];
+  for (const run of checks) {
+    const output = await run();
+    assert.equal(output.status, "not_found");
+    assert.equal(output.source, "none");
+    assert.match(output.error, /not found/i);
+  }
+});
+
 // ── T-H8 glob ─────────────────────────────────────────────────────────────
 
 test("T-H8 glob：*、**、?、起点目录、跨 children/forks/branches 与分页", async () => {
@@ -1455,10 +1507,37 @@ test("T-H10 确定性、排序 tie-break、状态分类与 strict 输出校验",
     [() => runRead(data, { path: "/sessions/../meta.md" }), "failed"],
     [() => runRead(data, { path: "/sessions/sess_root/messages/0009.user.md" }), "not_found"],
     [() => runRead(data, { path: "/sessions/sess_root/branches/gen-9999/meta.md" }), "not_found"],
+    [() => runList(data, { path: "/sessions/sess_root/messages/0009.user.md" }), "not_found"],
+    [() => runList(data, { path: "/sessions/sess_root/messages/0001.assistant.md" }), "not_found"],
+    [() => runList(data, { path: "/sessions/sess_root/messages/0004.assistant.md" }), "failed"],
     [() => runGlob(data, { path: "/sessions/sess_missing", pattern: "*" }), "not_found"],
     [() => runGlob(data, { path: "/sessions/sess_root/meta.md", pattern: "*" }), "failed"],
+    [
+      () => runGlob(data, { path: "/sessions/sess_root/messages/0009.user.md", pattern: "*" }),
+      "not_found",
+    ],
+    [
+      () => runGlob(data, { path: "/sessions/sess_root/messages/0001.assistant.md", pattern: "*" }),
+      "not_found",
+    ],
+    [
+      () => runGlob(data, { path: "/sessions/sess_root/messages/0004.assistant.md", pattern: "*" }),
+      "failed",
+    ],
     [() => runGrep(data, { path: "/sessions/sess_missing", pattern: "x" }), "not_found"],
     [() => runGrep(data, { path: "/sessions/sess_root/meta.md", pattern: "x" }), "failed"],
+    [
+      () => runGrep(data, { path: "/sessions/sess_root/messages/0009.user.md", pattern: "x" }),
+      "not_found",
+    ],
+    [
+      () => runGrep(data, { path: "/sessions/sess_root/messages/0001.assistant.md", pattern: "x" }),
+      "not_found",
+    ],
+    [
+      () => runGrep(data, { path: "/sessions/sess_root/messages/0004.assistant.md", pattern: "x" }),
+      "failed",
+    ],
     [() => runGrep(data, { path: "/sessions", pattern: "(" }), "failed"],
   ];
   for (const [execute, expected] of cases) {

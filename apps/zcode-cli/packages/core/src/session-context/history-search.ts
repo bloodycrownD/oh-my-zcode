@@ -24,6 +24,8 @@ import {
   resolveVirtualPath,
   walkVirtualFiles,
   type HistoryDirEntry,
+  type HistoryMessagesLoader,
+  type HistoryResolveResult,
   type HistorySessionNode,
 } from "./history-path.js";
 import {
@@ -54,14 +56,13 @@ export async function listHistory(
   const limit = param.limit ?? 100;
   const offset = param.offset ?? 0;
   const prepared = await prepareTree(loader);
-  const resolved = resolvePath(path, prepared, options);
+  const loadMessages = createCachedMessagesLoader(loader);
+  const resolved = await resolvePath(path, prepared, options, loadMessages);
   if (!resolved.ok) return historyFailureOutput("list", resolved.status, resolved.error);
   if (resolved.node.kind === "file") {
     return historyFailureOutput("list", "failed", `Path is not a directory: ${resolved.path}`);
   }
-  const entries = await listVirtualDir(resolved.node, {
-    loadMessages: createCachedMessagesLoader(loader),
-  });
+  const entries = await listVirtualDir(resolved.node, { loadMessages });
   return packHistoryListEntries(entries.map(toListEntry), offset, limit);
 }
 
@@ -73,7 +74,8 @@ export async function readHistory(
   const offset = param.offset ?? 1;
   const limit = param.limit ?? 2000;
   const prepared = await prepareTree(loader);
-  const resolved = resolvePath(param.path, prepared, options);
+  const loadMessages = createCachedMessagesLoader(loader);
+  const resolved = await resolvePath(param.path, prepared, options, loadMessages);
   if (!resolved.ok) {
     return historyFailureOutput("read", resolved.status, resolved.error, param.path);
   }
@@ -85,10 +87,7 @@ export async function readHistory(
       resolved.path,
     );
   }
-  const rendered = await renderHistoryVirtualFile(
-    resolved.node,
-    createCachedMessagesLoader(loader),
-  );
+  const rendered = await renderHistoryVirtualFile(resolved.node, loadMessages);
   if (!rendered.ok) {
     return historyFailureOutput("read", rendered.status, rendered.error, resolved.path);
   }
@@ -109,14 +108,13 @@ export async function globHistory(
   const limit = param.limit ?? 100;
   const offset = param.offset ?? 0;
   const prepared = await prepareTree(loader);
-  const resolved = resolvePath(path, prepared, options);
+  const loadMessages = createCachedMessagesLoader(loader);
+  const resolved = await resolvePath(path, prepared, options, loadMessages);
   if (!resolved.ok) return historyFailureOutput("glob", resolved.status, resolved.error);
   if (resolved.node.kind === "file") {
     return historyFailureOutput("glob", "failed", `Path is not a directory: ${resolved.path}`);
   }
-  const files = await walkVirtualFiles(resolved.node, {
-    loadMessages: createCachedMessagesLoader(loader),
-  });
+  const files = await walkVirtualFiles(resolved.node, { loadMessages });
   const paths = files
     .map((entry) => entry.path)
     .filter((filePath) => matchesGlob(filePath, resolved.path, param.pattern))
@@ -144,12 +142,12 @@ export async function grepHistory(
   const headLimit = param.head_limit ?? 250;
   const offset = param.offset ?? 0;
   const prepared = await prepareTree(loader);
-  const resolved = resolvePath(path, prepared, options);
+  const loadMessages = createCachedMessagesLoader(loader);
+  const resolved = await resolvePath(path, prepared, options, loadMessages);
   if (!resolved.ok) return historyFailureOutput("grep", resolved.status, resolved.error);
   if (resolved.node.kind === "file") {
     return historyFailureOutput("grep", "failed", `Path is not a directory: ${resolved.path}`);
   }
-  const loadMessages = createCachedMessagesLoader(loader);
   const files = await walkVirtualFiles(resolved.node, { loadMessages });
   const globPattern = param.glob;
   const searched =
@@ -221,10 +219,12 @@ function resolvePath(
   input: string,
   prepared: PreparedHistoryTree,
   options: HistorySearchOptions,
-): ReturnType<typeof resolveVirtualPath> {
+  loadMessages: HistoryMessagesLoader,
+): Promise<HistoryResolveResult> {
   return resolveVirtualPath(input, {
     tree: prepared.tree,
     ...(options.selfSessionId === undefined ? {} : { selfSessionId: options.selfSessionId }),
+    loadMessages,
   });
 }
 

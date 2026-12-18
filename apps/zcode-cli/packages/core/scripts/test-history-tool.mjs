@@ -3,7 +3,7 @@
  * History 虚拟文件系统工具验收：list/read/glob/grep 纯实现、History handler、
  * 注册/安全边界与真 SQLite 集成（docs/iterations/history-tool/spec.md T-H1、T-H6..T-H15）。
  *
- * 运行：`tsx --test scripts/test-history-tool.mjs`（在 apps/zcode-cli/packages/core 目录）
+ * 运行：`pnpm run test:history-tool`（在 apps/zcode-cli/packages/core 目录）
  */
 
 import assert from "node:assert/strict";
@@ -1796,8 +1796,9 @@ test("history-search 纯函数接受只读加载器，不依赖 SessionStorePort
 // ── T-H15 真 SQLite 集成 ──────────────────────────────────────────────────
 
 test("T-H15 真 SQLite 集成：树嵌套、revert 分支、discarded、list/read/glob/grep 与分页", async () => {
+  // 直接导入 adapters 源码：test:history-tool 早于全链构建步骤，不能依赖 gitignore 的 dist 产物。
   const { openStartupSqliteSessionStore } = await import(
-    new URL("../../adapters/dist/storage/session-store/sqlite-session-store.js", import.meta.url)
+    new URL("../../adapters/src/storage/session-store/sqlite-session-store.ts", import.meta.url)
       .href
   );
   const store = openStartupSqliteSessionStore({ dbPath: ":memory:" });
@@ -2109,5 +2110,39 @@ test("T-H15 真 SQLite 集成：树嵌套、revert 分支、discarded、list/rea
     );
   } finally {
     store.close();
+  }
+});
+
+test("测试脚本登记：core 历史测试与 read-session-context 可通过 pnpm 路径执行", async () => {
+  const { existsSync, readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const coreDir = new URL("../", import.meta.url);
+  const corePackage = JSON.parse(readFileSync(new URL("package.json", coreDir), "utf8"));
+  const rootPackage = JSON.parse(
+    readFileSync(new URL("../../../../package.json", coreDir), "utf8"),
+  );
+  const scriptNames = [
+    "test:history-tool",
+    "test:history-search",
+    "test:history-path",
+    "test:history-content",
+    "test:active-branch",
+    "test:read-session-context-tool",
+  ];
+  for (const name of scriptNames) {
+    const command = corePackage.scripts[name];
+    assert.equal(typeof command, "string", `${name} 应登记在 core/package.json`);
+    // core 未安装 tsx，pnpm run 的 PATH 里没有裸 tsx；命令必须由 node 自身解析 tsx 模块。
+    const match = /^node --import tsx --test (scripts\/test-[a-z-]+\.mjs)$/.exec(command);
+    assert.ok(match, `${name} 应使用 node --import tsx --test：${command}`);
+    assert.equal(existsSync(fileURLToPath(new URL(match[1], coreDir))), true, `${match[1]} 应存在`);
+  }
+  const rootChain = rootPackage.scripts["test:v4-perf"];
+  assert.equal(typeof rootChain, "string", "根 package.json 应登记 test:v4-perf");
+  for (const name of scriptNames) {
+    assert.ok(
+      rootChain.includes(`pnpm --dir apps/zcode-cli/packages/core run ${name} `),
+      `根 test:v4-perf 应调用 ${name}`,
+    );
   }
 });

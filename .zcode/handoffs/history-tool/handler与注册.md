@@ -46,9 +46,11 @@
 - 入口与关键行号：`apps/zcode-cli/packages/core/src/tool/handlers/history.ts:30`（handler 起点）、`:48`（loader 包装）、`:72`（`historyToolEntry`）、`:95`（`formatModelContent`）、`:144`（失败输出）；`handlers/index.ts:60`/`:112`；`scheduler.ts:6`/`:243`；`bootstrap/src/app/workflow-actor-tools.ts:19`/`:43`。
 - 测试入口：`apps/zcode-cli/packages/core/scripts/test-history-tool.mjs:249`（T-H1）、`:373`（T-H6）、`:518`（T-H7）、`:650`（T-H8）、`:768`/`:870`/`:992`（T-H9）、`:1107`/`:1272`（T-H10）、`:1438`（T-H11）、`:1608`（T-H12）、`:1719`（T-H13）、`:1766`（T-H15）。
 - 读代码顺序：`tool/types.ts` 的 `ToolEntry` → `read-session-context.ts`（对齐基线）→ `handlers/history.ts` → `session-context/history-search.ts` → 测试脚本。
-- 易踩的坑：handler 的 `formatModelContent` 先读 `recalledGrepLineNumbers(output)` 再 `HistoryOutputSchema.parse`，依赖输出对象身份传递 `-n` 选择（WeakMap），不要在调用前先 clone/parse 输出；`/self` 仅在 `context.sessionId` 存在时传给 `HistorySearchOptions`，否则返回 not_found；测试中 `runHistory` 用 `Object.defineProperty(context, "model", { get() { throw } })` 守卫不触碰模型；T-H15 依赖 adapters dist 已构建。
+- 易踩的坑：handler 的 `formatModelContent` 先读 `recalledGrepLineNumbers(output)` 再 `HistoryOutputSchema.parse`，依赖输出对象身份传递 `-n` 选择（WeakMap），不要在调用前先 clone/parse 输出；`/self` 仅在 `context.sessionId` 存在时传给 `HistorySearchOptions`，否则返回 not_found；测试中 `runHistory` 用 `Object.defineProperty(context, "model", { get() { throw } })` 守卫不触碰模型；T-H15 直接导入 adapters 源码，不依赖 dist 构建产物。
 
 ## 修复记录
 
 - 第 1 轮修复：用 `apps/zcode-cli` 的 oxfmt（0.47.0）重新格式化 `apps/zcode-cli/packages/core/src/tool/scheduler.ts` 与 `apps/zcode-cli/packages/core/scripts/test-history-tool.mjs`，仅换行/缩进变化，无逻辑与断言改动；修复「格式（apps/zcode-cli 改动文件 oxfmt）」失败。
 - 复核：工作流同一格式检查命令输出 `All matched files use the correct format.`；`core` 的 `tsc --noEmit -p .` 通过；core 五个 history 相关测试脚本（含本文件）43/43 通过。
+- 第 2 轮修复：将 `apps/zcode-cli/packages/core/scripts/test-history-tool.mjs:1801` 的 T-H15 动态导入从 `../../adapters/dist/storage/session-store/sqlite-session-store.js` 改为源码 `../../adapters/src/storage/session-store/sqlite-session-store.ts`（与 `bootstrap/scripts/test-cold-open-window.mjs:78` 同惯例），并附一句中文说明；`dist/` 被 `apps/zcode-cli/.gitignore` 忽略且根 `test:v4-perf` 的构建步骤排在 `test:history-tool` 之后，改走源码后干净检出不再依赖预构建产物，adapters/src 改动也即时生效。同步修正本文件第 6 段「T-H15 依赖 adapters dist 已构建」的过时描述。
+- 复核：`apps/zcode-cli/packages/core` 下 `node D:/Dev/Js/oh-my-zcode/node_modules/tsx/dist/cli.mjs --test scripts/test-history-tool.mjs` 14/14 通过；`apps/zcode-cli` 下 `node D:/Dev/Js/oh-my-zcode/node_modules/oxfmt/bin/oxfmt --check packages/core/scripts/test-history-tool.mjs` 输出 `All matched files use the correct format.`；改动文件 CRLF=0。
