@@ -12,6 +12,7 @@ import {
   type SessionId,
   type SessionInfo,
 } from "@zcode/contracts";
+import { activeSessionMessagesForSession } from "../../session-context/active-branch.js";
 import {
   buildSessionContextMaterial,
   formatLocalSessionNotFound,
@@ -72,7 +73,7 @@ const readSessionContextHandler: ToolHandler = async (input, context) => {
   }
 
   const result = buildSessionContextMaterial({
-    messages,
+    messages: activeSessionMessagesForSession(messages, session),
     session,
     strategy: parsed.strategy,
     query: parsed.query,
