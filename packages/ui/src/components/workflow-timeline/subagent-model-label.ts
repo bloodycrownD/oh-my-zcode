@@ -1,3 +1,4 @@
+import type { ModelSelection } from "@zcode/shared";
 import { thoughtLevelLabelId } from "@/chat-input-toolbar/thoughtLevelOptions.js";
 import { parseModelPickerValue } from "@/lib/zcodeSessionProjection.js";
 import { formatProviderModelLabel } from "@/v4/composer/modelTriggerDisplay.js";
@@ -125,4 +126,24 @@ export function workflowSubagentModelCardLabel(
   }
   const label = describeWorkflowSubagentModel(canonical, deps);
   return { name: label.name, title: workflowSubagentModelTooltip(deps.formatMessage, label) };
+}
+
+/**
+ * 新建工作流的确认窗该说出口的子代理模型：`subagent_model` 在场就是它；否则只要设置页配置了
+ * 默认工作流模型，子代理实际跑在默认模型上（宿主 workflowActorModelPolicy 的优先级），
+ * 窗上必须照实说。修订不带 `subagent_model` 时沿用前驱实际跑的模型，只有宿主知道，这里不猜。
+ */
+export function resolveWorkflowLaunchSubagentModel(input: {
+  explicit?: string;
+  amend: boolean;
+  configuredWorkflowDefault?: ModelSelection;
+}): string | undefined {
+  if (input.explicit !== undefined) return input.explicit;
+  if (input.amend) return undefined;
+  const selection = input.configuredWorkflowDefault;
+  if (selection === undefined) return undefined;
+  const reasoningLevel = selection.options?.reasoningLevel;
+  return reasoningLevel === undefined
+    ? `${selection.providerId}/${selection.modelId}`
+    : `${selection.providerId}/${selection.modelId}$${reasoningLevel}`;
 }

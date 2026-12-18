@@ -1,5 +1,6 @@
 import type { ModelSelectionView } from "@zcode/services";
 import { readComposerRecent, resolveDraftInitialModelSelection } from "@/lib/composerRecent.js";
+import type { ModelSelection } from "@zcode/shared";
 import {
   persistV4ComposerDraft,
   readV4ComposerDraft,
@@ -7,7 +8,19 @@ import {
   type V4ComposerDraft,
 } from "@/v4/composer/composerDraftStore.js";
 
-/** 普通新任务与首次分享导入共用初始化；保留 Recent 原意图，由公共 View 解析有效选择。 */
+/**
+ * 新任务的初始模型。设置页配置的「默认会话模型」优先于本工作区上次用过的模型：
+ * 用户显式设了默认值，新任务却不照它来，这个设置就等于不存在。
+ */
+export function resolveNewTaskDraftModelSelection(
+  view: ModelSelectionView,
+  recent: ModelSelection | undefined,
+  preferred: ModelSelection | null,
+): ModelSelection | undefined {
+  if (view.configuredDefaultSelection !== undefined) return preferred ?? undefined;
+  return recent ?? preferred ?? undefined;
+}
+/** 普通新任务与首次分享导入共用初始化；模型取值见 resolveNewTaskDraftModelSelection。 */
 export function initializeNewTaskDraft(
   draft: V4ComposerDraft,
   workspacePath: string,
@@ -20,10 +33,11 @@ export function initializeNewTaskDraft(
     initializeFromNewTask: undefined,
     mode: recent?.mode === "plan" ? "build" : (recent?.mode ?? "build"),
     planEnabled: false,
-    modelSelection:
-      recent?.modelSelection ??
-      resolveDraftInitialModelSelection(view, null).selection ??
-      undefined,
+    modelSelection: resolveNewTaskDraftModelSelection(
+      view,
+      recent?.modelSelection,
+      resolveDraftInitialModelSelection(view, null).selection,
+    ),
   };
 }
 
