@@ -4,7 +4,11 @@ import type {
   HistoryListEntry,
   HistoryOutput,
 } from "@zcode/contracts";
-import { longestFittingPrefix, outputFitsHistoryBudget, packHistoryItems } from "./history-budget.js";
+import {
+  longestFittingPrefix,
+  outputFitsHistoryBudget,
+  packHistoryItems,
+} from "./history-budget.js";
 
 export function packHistoryListEntries(
   entries: HistoryListEntry[],
@@ -35,8 +39,7 @@ export function packHistoryReadLines(input: {
     totalLines,
     (items, truncated, nextOffset) =>
       readOutput(input.path, items, input.offset, totalLines, truncated, nextOffset),
-    (line, buildCandidate) =>
-      fitTextCandidate(line, (prefix) => buildCandidate(prefix)),
+    (line, buildCandidate) => fitTextCandidate(line, (prefix) => buildCandidate(prefix)),
   ).output;
 }
 
@@ -51,8 +54,7 @@ export function packHistoryGlobPaths(
     offset,
     paths.length,
     (items, truncated, nextOffset) => globOutput(items, paths.length, truncated, nextOffset),
-    (path, buildCandidate) =>
-      fitTextCandidate(path, (prefix) => buildCandidate(prefix)),
+    (path, buildCandidate) => fitTextCandidate(path, (prefix) => buildCandidate(prefix)),
   ).output;
 }
 
@@ -104,10 +106,7 @@ export function historyFailureOutput(
   return output;
 }
 
-function fitTextCandidate(
-  text: string,
-  buildCandidate: (prefix: string) => HistoryOutput,
-): string {
+function fitTextCandidate(text: string, buildCandidate: (prefix: string) => HistoryOutput): string {
   return (
     longestFittingPrefix(text, (prefix) =>
       outputFitsHistoryBudget(buildCandidate(prefix)) ? prefix : undefined,
@@ -131,13 +130,9 @@ function fitListEntry(
     if (fittedSummary) return fittedSummary;
   }
   const { summary: _ignored, ...base } = entry;
-  const fittedPath = longestFittingPrefix(base.path, (prefix) =>
-    check({ ...base, path: prefix }),
-  );
+  const fittedPath = longestFittingPrefix(base.path, (prefix) => check({ ...base, path: prefix }));
   if (fittedPath) return fittedPath;
-  const fittedName = longestFittingPrefix(base.name, (prefix) =>
-    check({ ...base, name: prefix }),
-  );
+  const fittedName = longestFittingPrefix(base.name, (prefix) => check({ ...base, name: prefix }));
   if (fittedName) return fittedName;
   const fittedPathOnly = longestFittingPrefix(base.path, (prefix) =>
     check({ ...base, path: prefix, name: "" }),

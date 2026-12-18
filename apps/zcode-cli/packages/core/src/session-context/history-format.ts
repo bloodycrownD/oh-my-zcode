@@ -62,7 +62,8 @@ function formatList(output: HistoryOutput): string {
     const display = entry.kind === "directory" ? `${entry.path}/` : entry.path;
     return entry.summary ? `${display} — ${entry.summary}` : display;
   });
-  const text = lines.length > 0 ? lines.join("\n") : `No entries (total: ${output.totalCount ?? 0}).`;
+  const text =
+    lines.length > 0 ? lines.join("\n") : `No entries (total: ${output.totalCount ?? 0}).`;
   return appendFooter(text, output, `${output.totalCount ?? 0} 条`);
 }
 
@@ -74,8 +75,7 @@ function formatPaths(output: HistoryOutput, paths: readonly string[], emptyText:
 function formatGrep(output: HistoryOutput, options: HistoryFormatOptions): string {
   const matches = output.matches;
   if (matches !== undefined) {
-    const showLineNumbers =
-      options.showLineNumbers ?? recalledGrepLineNumbers(output) ?? true;
+    const showLineNumbers = options.showLineNumbers ?? recalledGrepLineNumbers(output) ?? true;
     const lines: string[] = [];
     for (const match of matches) {
       const before = match.before ?? [];

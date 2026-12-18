@@ -1,8 +1,4 @@
-import type {
-  MessageWithParts,
-  SessionId,
-  SessionInfo,
-} from "@zcode/contracts";
+import type { MessageWithParts, SessionId, SessionInfo } from "@zcode/contracts";
 import {
   activeSessionMessagesForSession,
   discardedSessionMessagesForSession,
@@ -68,7 +64,9 @@ export async function renderHistoryFile(
   if (file.file === "branchMeta") {
     const branches = await loadBranchMessages(sessionNode, loadMessages);
     const messageCount =
-      file.branch === "discarded" ? branches.discardedVisible.length : branches.activeVisible.length;
+      file.branch === "discarded"
+        ? branches.discardedVisible.length
+        : branches.activeVisible.length;
     return {
       ok: true,
       content: renderBranchMeta({ session, branch: file.branch, messageCount }),
