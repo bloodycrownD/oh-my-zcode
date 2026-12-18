@@ -8,24 +8,44 @@ import { resolveWorkflowLaunchSubagentModel } from "@/components/workflow-timeli
 const DEFAULT: ModelSelection = { providerId: "zhipu", modelId: "glm-5.4" };
 const RECENT: ModelSelection = { providerId: "opencode", modelId: "deepseek" };
 
+const MODEL = {
+  modelId: "glm-5.4",
+  config: { optionSpecs: { reasoningLevel: { values: ["max"] } } },
+};
+const OTHER = {
+  modelId: "deepseek",
+  config: { optionSpecs: { reasoningLevel: { values: ["high"] } } },
+};
+
 function view(configuredDefault?: ModelSelection): ModelSelectionView {
   return {
     revision: 1,
-    providers: [],
+    providers: [
+      { providerId: "zhipu", models: [MODEL] },
+      { providerId: "opencode", models: [OTHER] },
+    ],
     ...(configuredDefault ? { configuredDefaultSelection: configuredDefault } : {}),
-  } as ModelSelectionView;
+  } as unknown as ModelSelectionView;
 }
 
 test("配置了默认会话模型时，新任务用它而不是本工作区上次用过的模型", () => {
-  assert.equal(resolveNewTaskDraftModelSelection(view(DEFAULT), RECENT, DEFAULT), DEFAULT);
+  assert.deepEqual(resolveNewTaskDraftModelSelection(view(DEFAULT), RECENT), DEFAULT);
+  assert.equal(
+    resolveNewTaskDraftModelSelection(
+      view({ ...DEFAULT, options: { reasoningLevel: "max" } }),
+      RECENT,
+    )?.options?.reasoningLevel,
+    "max",
+  );
 });
 
-test("没配默认会话模型时沿用上次用过的模型", () => {
-  assert.equal(resolveNewTaskDraftModelSelection(view(), RECENT, null), RECENT);
+test("默认会话模型的模型已不在清单里时，退回上次用过的模型", () => {
+  const gone: ModelSelection = { providerId: "opencode", modelId: "removed" };
+  assert.equal(resolveNewTaskDraftModelSelection(view(gone), RECENT), RECENT);
 });
 
 test("都没设置时为空", () => {
-  assert.equal(resolveNewTaskDraftModelSelection(view(), undefined, null), undefined);
+  assert.equal(resolveNewTaskDraftModelSelection(view(), undefined), undefined);
 });
 
 test("新建工作流不带 subagent_model 时，确认窗说默认工作流模型", () => {
