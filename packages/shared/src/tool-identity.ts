@@ -12,7 +12,9 @@ export const ZCODE_KNOWN_TOOL_NAMES = [
   "TodoRead",
   "TodoWrite",
   "GoalRead",
+  // ReadSessionContext 工具已移除；保留历史记录名，旧会话记录由 History 卡片接管展示。
   "ReadSessionContext",
+  "History",
   "AskUserQuestion",
   "SendMessage",
   "RespondToCoordinator",
@@ -48,7 +50,7 @@ export type ZCodeToolFamily =
   | "agent"
   | "skill"
   | "goal"
-  | "session-context"
+  | "history"
   | "message"
   | "task-control"
   | "node-repl"
@@ -68,7 +70,8 @@ const TOOL_FAMILY_BY_NAME: Record<ZCodeKnownToolName, ZCodeToolFamily> = {
   TodoRead: "todo",
   TodoWrite: "todo",
   GoalRead: "goal",
-  ReadSessionContext: "session-context",
+  ReadSessionContext: "history",
+  History: "history",
   AskUserQuestion: "ask-user-question",
   SendMessage: "message",
   RespondToCoordinator: "message",

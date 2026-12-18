@@ -1,3 +1,5 @@
+> 注：该工具（`ReadSessionContext`）已于 2026-12-18 被 `History` 工具取代并移除，本文档仅作历史记录。
+
 # ReadSessionContext 原始消息检索改造
 
 ## 背景
