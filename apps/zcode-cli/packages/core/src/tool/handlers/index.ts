@@ -56,7 +56,6 @@ import { escalateToolEntry } from "./escalate.js";
 import { resolveWorkflowQuestionToolEntry } from "./resolve-workflow-question.js";
 import { taskOutputToolEntry } from "./task-output.js";
 import { taskStopToolEntry } from "./task-stop.js";
-import { readSessionContextToolEntry } from "./read-session-context.js";
 import { historyToolEntry } from "./history.js";
 import {
   applyMagicContextToolDescription,
@@ -108,7 +107,6 @@ export const builtInTools: ToolEntry[] = [
   escalateToolEntry,
   taskOutputToolEntry,
   taskStopToolEntry,
-  readSessionContextToolEntry,
   historyToolEntry,
   // FORK：上下文回收面与记忆面的四个工具（注册门与描述换档见 ctx-tools.ts）。
   ...magicContextToolEntries,

@@ -7,8 +7,7 @@
  *   - 无 revert 原样返回，discarded 为空；
  *   - rewindTargetMessageId + keptMessageIDs + branchCutAfterMessageId 组合的活跃/残留划分；
  *   - 自定义 getMessageId 的索引条目路径；
- *   - isHiddenHistoryMessage 只命中 model-only 的 user 消息；
- *   - ReadSessionContext handler 带 revert 时不返回已回滚消息，无 revert 输出与直接构建一致。
+ *   - isHiddenHistoryMessage 只命中 model-only 的 user 消息。
  */
 
 import assert from "node:assert/strict";
@@ -20,11 +19,6 @@ const {
   isHiddenHistoryMessage,
   revertOptionsFromSession,
 } = await import("../src/session-context/active-branch.js");
-const { buildSessionContextMaterial } =
-  await import("../src/session-context/read-session-context.js");
-const { readSessionContextToolEntry } =
-  await import("../src/tool/handlers/read-session-context.js");
-const readSessionContextHandler = readSessionContextToolEntry.handler;
 
 const SESSION_ID = "sess_0123456789abcdef";
 const BASE_SESSION = {
@@ -185,94 +179,4 @@ test("isHiddenHistoryMessage 只命中 model-only 的 user 消息", () => {
     isHiddenHistoryMessage(assistantMessage("msg_4", "assistant", { visibility: "model-only" })),
     false,
   );
-});
-
-function sessionStoreFor(session, messages) {
-  return {
-    getSession: async (id) => (id === session.id ? session : null),
-    messages: async () => messages,
-  };
-}
-
-async function runHandler(session, messages, input) {
-  const context = {
-    sessionStore: sessionStoreFor(session, messages),
-    abortSignal: new AbortController().signal,
-    toolCallId: "call_test",
-  };
-  Object.defineProperty(context, "model", {
-    get() {
-      throw new Error("ReadSessionContext must not use a model");
-    },
-  });
-  return readSessionContextHandler(input, context);
-}
-
-test("ReadSessionContext handler 带 revert 时不返回已回滚消息", async () => {
-  const messages = [
-    userMessage("msg_1", "keyword kept one"),
-    assistantMessage("msg_2", "keyword kept two"),
-    userMessage("msg_3", "keyword rolled back three"),
-    assistantMessage("msg_4", "keyword rolled back four"),
-    userMessage("msg_5", "keyword new branch five"),
-  ];
-  const session = {
-    ...BASE_SESSION,
-    revert: {
-      messageID: "msg_3",
-      targetMessageID: "msg_3",
-      keptMessageIDs: ["msg_1", "msg_2"],
-      branchCutAfterMessageID: "msg_4",
-      branchGeneration: 1,
-    },
-  };
-
-  const output = await runHandler(session, messages, {
-    sessionId: SESSION_ID,
-    query: "keyword",
-    limit: 10,
-  });
-  assert.equal(output.status, "success");
-  assert.equal(output.messageCount, 3);
-  assert.equal(output.matchCount, 3);
-  assert.equal(output.selectedMessageCount, 3);
-  assert.match(output.content, /\[1\] user msg_1/);
-  assert.match(output.content, /\[2\] assistant msg_2/);
-  assert.match(output.content, /\[3\] user msg_5/);
-  assert.doesNotMatch(output.content, /rolled back three/);
-  assert.doesNotMatch(output.content, /rolled back four/);
-  assert.doesNotMatch(output.content, /msg_3|msg_4/);
-});
-
-test("无 revert 会话的 ReadSessionContext 输出与直接构建保持一致", async () => {
-  const messages = [
-    userMessage("msg_1", "keyword one"),
-    assistantMessage("msg_2", "keyword two"),
-    userMessage("msg_3", "keyword three"),
-    assistantMessage("msg_4", "keyword four"),
-    userMessage("msg_5", "keyword five"),
-  ];
-
-  const baseline = buildSessionContextMaterial({
-    messages,
-    session: BASE_SESSION,
-    strategy: "relevant",
-    query: "keyword",
-  });
-  assert.equal(baseline.ok, true);
-
-  const output = await runHandler(BASE_SESSION, messages, {
-    sessionId: SESSION_ID,
-    query: "keyword",
-  });
-  assert.equal(output.status, "success");
-  assert.equal(output.content, baseline.content);
-  assert.equal(output.messageCount, baseline.messageCount);
-  assert.equal(output.selectedMessageCount, baseline.selectedMessageCount);
-  assert.equal(output.matchCount, baseline.matchCount);
-  assert.equal(output.truncated, baseline.truncated);
-  assert.equal(output.nextCursor, baseline.nextCursor);
-  assert.deepEqual(output.references, baseline.references);
-  assert.equal(output.messageCount, 5);
-  assert.match(output.content, /msg_5/);
 });

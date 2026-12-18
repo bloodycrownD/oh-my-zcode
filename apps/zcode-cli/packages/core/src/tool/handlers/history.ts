@@ -24,7 +24,7 @@ import {
 } from "../../session-context/history-search.js";
 import type { ToolEntry, ToolHandler } from "../types.js";
 
-// 纯本地只读检索，不调用模型；60 秒覆盖跨会话树扫描，与 ReadSessionContext 对齐。
+// 纯本地只读检索，不调用模型；60 秒覆盖跨会话树扫描。
 const DEFAULT_TIMEOUT_MS = 60_000;
 
 const historyHandler: ToolHandler = async (input, context) => {

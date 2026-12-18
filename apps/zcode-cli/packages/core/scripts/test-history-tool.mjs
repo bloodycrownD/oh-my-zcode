@@ -28,8 +28,9 @@ const { formatHistoryModelContent } = await import("../src/session-context/histo
 const { validateJsonSchemaValue } = await import("../src/tool/json-schema.js");
 const { renderMessageFile } = await import("../src/session-context/history-content.js");
 const { historyToolEntry } = await import("../src/tool/handlers/history.js");
-const { readSessionContextToolEntry } =
-  await import("../src/tool/handlers/read-session-context.js");
+const { buildReferencedSessionContextReminderBody } =
+  await import("../src/session-context/references.js");
+const { executeTurnCommand } = await import("../src/runtime/methods/turn.ts");
 const { builtInTools, registerBuiltInTools } = await import("../src/tool/handlers/index.js");
 const { READ_ONLY_TOOLS } = await import("../src/tool/scheduler.js");
 const { EXPLORE_AGENT_ALLOWED_TOOLS, EXPLORE_AGENT_EMBEDDED_SEARCH_ALLOWED_TOOLS } =
@@ -1658,10 +1659,6 @@ test("T-H12 注册与元数据：builtInTools、ToolEntry 字段与 registerBuil
   assert.deepEqual(historyToolEntry.permission.patternSources, ["toolName", "input"]);
   assert.deepEqual(historyToolEntry.permission.alwaysAllowPatternSources, ["toolName"]);
   assert.equal(historyToolEntry.permission.denyPriority, "beforeAsk");
-  assert.equal(
-    historyToolEntry.permission.permission,
-    readSessionContextToolEntry.permission.permission,
-  );
 
   assert.deepEqual(historyToolEntry.resultBudget, {
     maxInlineBytes: HISTORY_OUTPUT_MAX_BYTES,
@@ -1701,7 +1698,6 @@ test("T-H12 注册与元数据：builtInTools、ToolEntry 字段与 registerBuil
 
   const defaults = registerWith({});
   assert.ok(defaults.includes(HISTORY_TOOL_NAME));
-  assert.ok(defaults.includes("ReadSessionContext"));
   assert.ok(defaults.includes("Glob"));
   assert.ok(defaults.includes("Grep"));
   assert.ok(!defaults.includes("ctx_reduce"));
@@ -1752,7 +1748,6 @@ test("T-H13 安全边界：READ_ONLY_TOOLS、workflow actor 禁用名单与未�
   assert.ok(READ_ONLY_TOOLS.has(HISTORY_TOOL_NAME));
   const disallowed = workflowActorToolPolicy().toolDisallowlist;
   assert.ok(disallowed.includes(HISTORY_TOOL_NAME));
-  assert.ok(disallowed.includes("ReadSessionContext"));
   assert.deepEqual([...ACTIVE_TOOL_IDS], ["ctx_reduce", "ctx_expand", "ctx_memory", "ctx_search"]);
   assert.deepEqual(
     [...EXPLORE_AGENT_ALLOWED_TOOLS],
@@ -2113,7 +2108,7 @@ test("T-H15 真 SQLite 集成：树嵌套、revert 分支、discarded、list/rea
   }
 });
 
-test("测试脚本登记：core 历史测试与 read-session-context 可通过 pnpm 路径执行", async () => {
+test("测试脚本登记：core 历史测试可通过 pnpm 路径执行", async () => {
   const { existsSync, readFileSync } = await import("node:fs");
   const { fileURLToPath } = await import("node:url");
   const coreDir = new URL("../", import.meta.url);
@@ -2127,7 +2122,6 @@ test("测试脚本登记：core 历史测试与 read-session-context 可通过 p
     "test:history-path",
     "test:history-content",
     "test:active-branch",
-    "test:read-session-context-tool",
   ];
   for (const name of scriptNames) {
     const command = corePackage.scripts[name];
@@ -2145,4 +2139,139 @@ test("测试脚本登记：core 历史测试与 read-session-context 可通过 p
       `根 test:v4-perf 应调用 ${name}`,
     );
   }
+});
+
+// ── #sess_ 引用提醒 ────────────────────────────────────────────────────────
+
+test("提醒文案指向 History 虚拟路径与关键词检索语义", () => {
+  const reminder = buildReferencedSessionContextReminderBody(
+    "please check #sess_b8505f26-4dc2-4d85-9937-7e5367789a92",
+  );
+  assert.ok(reminder);
+  assert.ok(reminder.includes("sess_b8505f26-4dc2-4d85-9937-7e5367789a92"));
+  assert.match(reminder, /History/);
+  assert.match(reminder, /\/sessions\/<sessionId>\//);
+  assert.match(reminder, /\/self/);
+  assert.match(reminder, /\blist\b/);
+  assert.match(reminder, /\bgrep\b/);
+  assert.match(reminder, /\bread\b/);
+  assert.match(reminder, /regular expression/i);
+  assert.match(reminder, /-i/);
+  assert.match(reminder, /-n/);
+  assert.match(reminder, /truncated/);
+  assert.match(reminder, /nextOffset/);
+  assert.match(reminder, /short keywords/);
+  assert.match(reminder, /not a natural-language question/);
+  assert.doesNotMatch(reminder, /ReadSessionContext/);
+  assert.equal(buildReferencedSessionContextReminderBody("no session reference here"), null);
+});
+
+function reminderTurnRuntime(attachments) {
+  return {
+    sessionId: "sess_reminder",
+    turnNumber: 0,
+    workingDirectory: "D:/tmp-reminder",
+    rootTraceContext: { traceId: "trace-root-reminder" },
+    config: { outputStyle: undefined },
+    logger: { info() {}, warn() {}, error() {}, debug() {} },
+    modelFactory() {
+      throw new Error("reminder-test-model-creation-failed");
+    },
+    getSessionModelSelection() {
+      return { providerId: "provider-test", modelId: "model-test" };
+    },
+    reserveTurnStart() {},
+    releaseTurnStart() {},
+    now() {
+      return new Date();
+    },
+    lastEmittedLocalDate: undefined,
+    finishActiveTurn() {
+      return Promise.resolve();
+    },
+    beginActiveTurn(turnId, _traceContext, mode, steerable) {
+      return { pendingInputs: [], steerable };
+    },
+    ensureSessionPersisted() {
+      return Promise.resolve();
+    },
+    createEvent(type, info) {
+      return { type, info };
+    },
+    appendEvent() {
+      return Promise.resolve();
+    },
+    startTargetTurnAccounting() {
+      return Promise.resolve(null);
+    },
+    runUserPromptSubmitHooks() {
+      return Promise.resolve({ additionalContexts: [] });
+    },
+    injectHookAdditionalContextIntoMessageHistory() {},
+    messageHistory: {
+      entries: [],
+      addUser(text) {
+        this.entries.push({ role: "user", text });
+      },
+      addEntries(entries) {
+        this.entries.push(...entries);
+      },
+      addAttachment(source, content) {
+        attachments.push({ source, content });
+      },
+      setCacheMiss() {},
+      getCacheStats() {
+        return {};
+      },
+    },
+    artifactStore: {},
+    fileSystemPort: {},
+    imageProcessorPort: {},
+    persistPendingModelChangeTimeline() {
+      return Promise.resolve();
+    },
+    persistUserPrompt() {
+      return Promise.resolve();
+    },
+    injectPluginReferenceReminderFromTurn() {
+      return Promise.resolve();
+    },
+    finishTargetTurnAccounting() {
+      return Promise.resolve(null);
+    },
+    rebuildProjection() {
+      return Promise.resolve({ pendingSteerInputs: [] });
+    },
+    sessionStore: {
+      messages() {
+        return Promise.resolve([]);
+      },
+    },
+  };
+}
+
+test("用户消息含 #sess_xxx 时注入指向 History 的提醒，model-only 输入不注入", async () => {
+  const input = "please check #sess_b8505f26-4dc2-4d85-9937-7e5367789a92";
+
+  const visibleAttachments = [];
+  await assert.rejects(
+    executeTurnCommand.call(reminderTurnRuntime(visibleAttachments), input, undefined, {
+      inputId: "input-reminder-visible",
+      skipInputRecord: true,
+    }),
+  );
+  assert.equal(visibleAttachments.length, 1);
+  assert.equal(visibleAttachments[0].source, "referenced_session_context");
+  assert.match(visibleAttachments[0].content, /History/);
+  assert.ok(visibleAttachments[0].content.includes("sess_b8505f26-4dc2-4d85-9937-7e5367789a92"));
+
+  const modelOnlyAttachments = [];
+  await assert.rejects(
+    executeTurnCommand.call(reminderTurnRuntime(modelOnlyAttachments), input, undefined, {
+      inputId: "input-reminder-model-only",
+      inputVisibility: "model-only",
+      skipInputRecord: true,
+    }),
+  );
+  assert.deepEqual(modelOnlyAttachments, []);
 });

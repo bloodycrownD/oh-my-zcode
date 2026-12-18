@@ -25,7 +25,6 @@ export * from "./send-message.js";
 export * from "./respond-to-coordinator.js";
 export * from "./task-output.js";
 export * from "./task-stop.js";
-export * from "./read-session-context.js";
 export * from "./history.js";
 // magic-context 上下文回收面（S21）。名字常量被 core 的工具注册与 workflow-child
 // 禁用名单读走；schema 被 core 的 ctx handler 当 provider 可见声明与运行时校验共用。

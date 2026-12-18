@@ -36,11 +36,11 @@ import {
 import { CuaToolCallBlock, isCuaToolCall } from "@/ToolCallBlocks/renderers/cua.js";
 import { CuaGroupToolCallBlock } from "@/ToolCallBlocks/renderers/cua-group.js";
 import { GoalToolCallBlock } from "@/ToolCallBlocks/renderers/goal.js";
+import { HistoryToolCallBlock } from "@/ToolCallBlocks/renderers/history.js";
 import { NodeReplToolCallBlock } from "@/ToolCallBlocks/renderers/node-repl.js";
 import { McpToolCallBlock, readMcpToolPresentation } from "@/ToolCallBlocks/renderers/mcp.js";
 import { PlanGuidanceToolCallBlock } from "@/ToolCallBlocks/renderers/plan-guidance.js";
 import { ReadToolCallBlock } from "@/ToolCallBlocks/renderers/read.js";
-import { ReadSessionContextToolCallBlock } from "@/ToolCallBlocks/renderers/read-session-context.js";
 import { RespondToCoordinatorToolCallBlock } from "@/ToolCallBlocks/renderers/respond-to-coordinator.js";
 import { SearchToolCallBlock } from "@/ToolCallBlocks/renderers/search.js";
 import { SendMessageToolCallBlock } from "@/ToolCallBlocks/renderers/send-message.js";
@@ -151,10 +151,8 @@ export function resolveToolCallRenderer(context: ToolCallBlockRenderContext) {
       return identity.toolName === "submit_result"
         ? SubmitResultToolCallBlock
         : CreateWorkflowToolCallBlock;
-    case "session-context":
-      return ReadSessionContextToolCallBlock;
     case "history":
-      return FallbackToolCallBlock;
+      return HistoryToolCallBlock;
     case "file-read":
       return ReadToolCallBlock;
     case "file-write":

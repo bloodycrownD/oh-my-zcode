@@ -40,3 +40,9 @@ user:
 
 assistant:
 已按上述设计更新 spec：删除 cursor/nextCursor/maxTokens 与字符预算，grep 补齐三种 output_mode 与 -i/-n/-A/-B/-C/head_limit，输出增加 totalCount/nextOffset/endLine，测试用例与风险章节同步改为 offset 续读与 100 KB 上限断言。spec 待整体确认后进入实现。
+
+user:
+第二轮：把旧工具 ReadSessionContext 整个移除，History 成为唯一的会话读取工具；UI 不保留旧卡片，旧会话里已有的 ReadSessionContext 工具记录改为用新的 History 卡片展示。
+
+assistant:
+负责人拍板整个移除 ReadSessionContext：契约、core 实现、handler、专属测试与脚本登记全删，不留开关/别名/兜底；只删工具不改已有会话数据，旧记录只在渲染层适配。History 复用的 session-context 文件（active-branch.ts、history-*.ts、parts.ts、utils.ts、history-types.ts）与 hydrator 的 activeSessionMessages 保留，transcript-assembly.ts 随 read-session-context.ts 删除。#sess_ 提醒的检测、附件 source 名 referenced_session_context 与注入点不变，只改文案指向 History（/sessions/<sessionId>/、/self、list、grep pattern 为正则且 -i/-n、read、短关键词、truncated 与 nextOffset）。权限 session.context.read 随旧 handler 删除，History 沿用第一轮权限与元数据。workflow actor 禁用名单以 HISTORY_TOOL_NAME 取代 READ_SESSION_CONTEXT_TOOL_NAME。UI 新增 History 专用卡片（family "history"），旧名 ReadSessionContext 也映射到 history family 由同一卡片渲染，卡片内部把旧记录输入/输出转为新展示结构，旧组件文件与旧文案键删除。旧 spec session-context-raw-search 文首标注已被 History 取代并移除。

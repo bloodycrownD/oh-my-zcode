@@ -16,7 +16,7 @@ date: 2026-12-18
 - 非目标：
   - 不写数据库、不改会话/消息表 schema、不新增存储端口。
   - 不调用模型做摘要、不生成新会话内容。
-  - 不改 `ReadSessionContext` 的输入/输出契约与 `#sess_*` 提醒机制。
+  - 不改 `#sess_*` 提醒的检测、附件 source 名与注入点（第二轮仅将提醒文案改为指向 History）。
   - 不还原无法从当前存储推导的多次历史 rewind 分支（见「分支语义」）。
 
 ## 现状约束与探索结论
@@ -265,3 +265,14 @@ docs/iterations/history-tool/spec.md
 - **既有行为变化**：`ReadSessionContext` 改用 `session.revert` 活跃分支 helper 后，有 rewind 的会话不再返回已回滚消息；这是对齐既有文档语义的修正，用测试覆盖无 revert 会话输出不变。
 - **UI 展示**：首版仅 fallback 通用渲染，不做专用卡片；可能显示原始 JSON/简单文本，不影响 agent 执行；后续可按需新增组件。
 - **回滚**：无数据库迁移、无持久化/写路径改动；回滚只需删除新增文件并还原 registrations（`contracts/tools/index.ts`、`handlers/index.ts`、`scheduler.ts`、`workflow-actor-tools.ts`、`tool-identity.ts`、`resolveRenderer.ts`、`package.json` 两处与共用 helper 的 ReadSessionContext 改动），不会影响已有数据。
+
+## 第二轮：移除 ReadSessionContext
+
+负责人已拍板：ReadSessionContext 彻底移除，History 成为唯一的会话读取工具。本节为已定范围与决定，与上文冲突处（如「与 ReadSessionContext 对齐」「保留 ReadSessionContext」「UI 不新增专用卡片」）以本节为准。
+
+- **移除范围**：删除 ReadSessionContext 的契约、core 实现、handler、专属测试与脚本登记，不留开关、不留别名、不留兜底；只删工具，不改用户已有会话数据的存储内容。
+- **保留复用文件**：History 复用的 `core/src/session-context/` 下 `active-branch.ts`、`history-*.ts`、`parts.ts`、`utils.ts`、`history-types.ts`，以及 `agent/session-history-hydrator.ts` 的 `activeSessionMessages`（另有其他调用方）必须保留；`transcript-assembly.ts` 只被 `read-session-context.ts` 引用，随它一起删除。
+- **权限与 workflow actor**：权限名 `session.context.read` 只存在于 ReadSessionContext 的 handler，随文件删除；History 沿用第一轮已定的权限与元数据，本轮不改。workflow actor 禁用名单以 `HISTORY_TOOL_NAME` 取代 `READ_SESSION_CONTEXT_TOOL_NAME`。
+- **`#sess_` 提醒**：检测、附件 source 名 `referenced_session_context`、注入点均不变，只把文案改为指向 History——会话目录是 `/sessions/<sessionId>/`（当前会话是 `/self`），列目录用 `list`，按关键词找用 `grep`（`pattern` 是正则、`-i` 不区分大小写、`-n` 带行号），读某条消息用 `read`；用简短关键词而不是自然语言问句；返回超限会有 `truncated` 与 `nextOffset`。
+- **UI**：新增 History 专用卡片（family `"history"`）；旧名 `ReadSessionContext` 也映射到 `history` family，由同一个卡片渲染，卡片内部把旧记录的输入/输出转成新展示结构；旧组件文件与旧文案键删除。
+- **文档收尾**：`docs/iterations/session-context-raw-search/spec.md` 文首标注该工具已于 2026-12-18 被 History 取代并移除。
