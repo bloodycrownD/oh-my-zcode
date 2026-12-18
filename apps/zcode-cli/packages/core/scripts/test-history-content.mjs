@@ -15,9 +15,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { renderSessionMeta, renderBranchMeta, renderMessageFile } = await import(
-  "../src/session-context/history-content.js"
-);
+const { renderSessionMeta, renderBranchMeta, renderMessageFile } =
+  await import("../src/session-context/history-content.js");
 
 const SESSION_ID = "sess_0123456789abcdef";
 const CREATED = Date.UTC(2026, 11, 18, 10, 0, 0);

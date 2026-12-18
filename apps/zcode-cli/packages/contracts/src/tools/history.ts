@@ -37,9 +37,7 @@ export type HistoryListParam = z.infer<typeof HistoryListParamSchema>;
 
 export const HistoryReadParamSchema = z
   .object({
-    path: z
-      .string()
-      .describe("Absolute virtual file path to read (meta.md or message .md)."),
+    path: z.string().describe("Absolute virtual file path to read (meta.md or message .md)."),
     offset: z
       .number()
       .int()
@@ -110,10 +108,7 @@ export const HistoryGrepParamSchema = z
       .optional()
       .default("/")
       .describe("Absolute virtual directory to search from. Defaults to /."),
-    glob: z
-      .string()
-      .optional()
-      .describe("Glob pattern restricting which file paths are searched."),
+    glob: z.string().optional().describe("Glob pattern restricting which file paths are searched."),
     output_mode: HistoryGrepOutputModeSchema.optional()
       .default("content")
       .describe(
@@ -129,7 +124,7 @@ export const HistoryGrepParamSchema = z
       .optional()
       .default(true)
       .describe(
-        'Show line numbers in content mode (rg -n). Ignored in other modes. Defaults to true.',
+        "Show line numbers in content mode (rg -n). Ignored in other modes. Defaults to true.",
       ),
     "-A": z
       .number()
@@ -138,9 +133,7 @@ export const HistoryGrepParamSchema = z
       .max(10)
       .optional()
       .default(0)
-      .describe(
-        'Number of lines to show after each match in content mode (rg -A). Defaults to 0.',
-      ),
+      .describe("Number of lines to show after each match in content mode (rg -A). Defaults to 0."),
     "-B": z
       .number()
       .int()
@@ -149,7 +142,7 @@ export const HistoryGrepParamSchema = z
       .optional()
       .default(0)
       .describe(
-        'Number of lines to show before each match in content mode (rg -B). Defaults to 0.',
+        "Number of lines to show before each match in content mode (rg -B). Defaults to 0.",
       ),
     "-C": z
       .number()
@@ -159,7 +152,7 @@ export const HistoryGrepParamSchema = z
       .optional()
       .default(0)
       .describe(
-        'Number of lines to show before and after each match in content mode (rg -C). Defaults to 0.',
+        "Number of lines to show before and after each match in content mode (rg -C). Defaults to 0.",
       ),
     head_limit: z
       .number()

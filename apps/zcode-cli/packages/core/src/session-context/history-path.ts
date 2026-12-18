@@ -1,8 +1,17 @@
 import type { MessageWithParts, SessionId, SessionInfo } from "@zcode/contracts";
-import { activeSessionMessagesForSession, discardedSessionMessagesForSession, isHiddenHistoryMessage } from "./active-branch.js";
+import {
+  activeSessionMessagesForSession,
+  discardedSessionMessagesForSession,
+  isHiddenHistoryMessage,
+} from "./active-branch.js";
 import type { HistoryBranchKind, HistoryFileRef } from "./history-types.js";
 
-export interface HistorySessionNode { session: SessionInfo; children: HistorySessionNode[]; forks: HistorySessionNode[]; missingParent: boolean; }
+export interface HistorySessionNode {
+  session: SessionInfo;
+  children: HistorySessionNode[];
+  forks: HistorySessionNode[];
+  missingParent: boolean;
+}
 export type HistoryMessageRole = "user" | "assistant";
 export interface HistoryVirtualFileNode {
   kind: "file";
@@ -19,19 +28,39 @@ export type HistoryVirtualDirNode =
   | { kind: "messages"; path: string; sessionNode: HistorySessionNode }
   | { kind: "branches"; path: string; sessionNode: HistorySessionNode }
   | { kind: "branch"; path: string; sessionNode: HistorySessionNode; branch: HistoryBranchKind }
-  | { kind: "branchMessages"; path: string; sessionNode: HistorySessionNode; branch: HistoryBranchKind }
+  | {
+      kind: "branchMessages";
+      path: string;
+      sessionNode: HistorySessionNode;
+      branch: HistoryBranchKind;
+    }
   | { kind: "children"; path: string; sessionNode: HistorySessionNode }
   | { kind: "forks"; path: string; sessionNode: HistorySessionNode };
 export type HistoryVirtualNode = HistoryVirtualDirNode | HistoryVirtualFileNode;
-export interface HistoryDirEntry { name: string; kind: "directory" | "file"; path: string; file?: HistoryFileRef; summary?: string; }
-export type HistoryMessagesLoader = (sessionId: SessionId) => readonly MessageWithParts[] | Promise<readonly MessageWithParts[]>;
-export interface HistoryPathDeps { tree: readonly HistorySessionNode[]; selfSessionId?: string; }
-export interface HistoryDirDeps { loadMessages: HistoryMessagesLoader; }
+export interface HistoryDirEntry {
+  name: string;
+  kind: "directory" | "file";
+  path: string;
+  file?: HistoryFileRef;
+  summary?: string;
+}
+export type HistoryMessagesLoader = (
+  sessionId: SessionId,
+) => readonly MessageWithParts[] | Promise<readonly MessageWithParts[]>;
+export interface HistoryPathDeps {
+  tree: readonly HistorySessionNode[];
+  selfSessionId?: string;
+}
+export interface HistoryDirDeps {
+  loadMessages: HistoryMessagesLoader;
+}
 export type HistoryResolveResult =
   | { ok: true; node: HistoryVirtualNode; path: string }
   | { ok: false; status: "not_found" | "failed"; error: string };
 
-export function isHistoryFileNode(node: HistoryVirtualNode): node is HistoryVirtualFileNode { return node.kind === "file"; }
+export function isHistoryFileNode(node: HistoryVirtualNode): node is HistoryVirtualFileNode {
+  return node.kind === "file";
+}
 
 /** 规范虚拟路径字典序：按 Unicode code point 比较，保证跨平台确定性。 */
 export function compareHistoryPaths(left: string, right: string): number {
@@ -48,7 +77,8 @@ export function compareHistoryPaths(left: string, right: string): number {
 export function buildSessionTree(sessions: readonly SessionInfo[]): HistorySessionNode[] {
   const byId = new Map<string, HistorySessionNode>();
   for (const session of sessions) {
-    if (!byId.has(session.id)) byId.set(session.id, { session, children: [], forks: [], missingParent: false });
+    if (!byId.has(session.id))
+      byId.set(session.id, { session, children: [], forks: [], missingParent: false });
   }
   const parentById = new Map<string, string>();
   for (const [id, node] of byId) {
@@ -80,7 +110,11 @@ export function buildSessionTree(sessions: readonly SessionInfo[]): HistorySessi
   for (const [id, node] of byId) {
     const parentId = parentById.get(id);
     if (!parentId) roots.push(node);
-    else (node.session.taskType === "fork" ? byId.get(parentId)!.forks : byId.get(parentId)!.children).push(node);
+    else
+      (node.session.taskType === "fork"
+        ? byId.get(parentId)!.forks
+        : byId.get(parentId)!.children
+      ).push(node);
   }
   roots.sort(compareSessionNodes);
   for (const node of byId.values()) {
@@ -91,23 +125,31 @@ export function buildSessionTree(sessions: readonly SessionInfo[]): HistorySessi
 }
 
 export function resolveVirtualPath(input: string, deps: HistoryPathDeps): HistoryResolveResult {
-  if (typeof input !== "string" || input.length === 0) return failed("History path must be a non-empty absolute path.");
+  if (typeof input !== "string" || input.length === 0)
+    return failed("History path must be a non-empty absolute path.");
   const split = splitVirtualSegments(input);
   if (!split.ok) return failed(split.error);
   let segments = split.segments;
   if (segments[0] === "self") {
     const selfSegments = findSelfSessionSegments(deps.tree, deps.selfSessionId);
-    if (!selfSegments) return notFound(`Session ${deps.selfSessionId ?? "(none)"} was not found for /self.`);
+    if (!selfSegments)
+      return notFound(`Session ${deps.selfSessionId ?? "(none)"} was not found for /self.`);
     segments = [...selfSegments, ...segments.slice(1)];
   }
   return resolveCanonicalSegments(segments, deps.tree);
 }
 
-export async function listVirtualDir(node: HistoryVirtualDirNode, deps: HistoryDirDeps): Promise<HistoryDirEntry[]> {
+export async function listVirtualDir(
+  node: HistoryVirtualDirNode,
+  deps: HistoryDirDeps,
+): Promise<HistoryDirEntry[]> {
   return (await enumerateDir(node, deps.loadMessages)).entries;
 }
 
-export async function walkVirtualFiles(node: HistoryVirtualDirNode, deps: HistoryDirDeps): Promise<HistoryDirEntry[]> {
+export async function walkVirtualFiles(
+  node: HistoryVirtualDirNode,
+  deps: HistoryDirDeps,
+): Promise<HistoryDirEntry[]> {
   const cache = new Map<SessionId, Promise<readonly MessageWithParts[]>>();
   const loadMessages: HistoryMessagesLoader = (sessionId) => {
     const pending = cache.get(sessionId) ?? Promise.resolve(deps.loadMessages(sessionId));
@@ -143,7 +185,11 @@ function resolveCanonicalSegments(
     const next = segments[index + 1];
     if (segment === "meta.md") {
       if (next !== undefined) return failed(`Path continues past file: ${basePath}/meta.md`);
-      const file: HistoryFileRef = { sessionId: sessionNode.session.id, branch: "active", file: "sessionMeta" };
+      const file: HistoryFileRef = {
+        sessionId: sessionNode.session.id,
+        branch: "active",
+        file: "sessionMeta",
+      };
       return okNode({ kind: "file", path: `${basePath}/meta.md`, file, sessionNode });
     }
     if (segment === "messages") {
@@ -151,13 +197,16 @@ function resolveCanonicalSegments(
       if (next === undefined) return okNode({ kind: "messages", path: messagesPath, sessionNode });
       return resolveMessageFile(segments, index + 1, messagesPath, sessionNode, "active");
     }
-    if (segment === "branches") return resolveBranchPath(segments, index + 1, `${basePath}/branches`, sessionNode);
+    if (segment === "branches")
+      return resolveBranchPath(segments, index + 1, `${basePath}/branches`, sessionNode);
     if (segment === "children" || segment === "forks") {
       const dirPath = `${basePath}/${segment}`;
       if (next === undefined) {
-        return okNode(segment === "children"
-          ? { kind: "children", path: dirPath, sessionNode }
-          : { kind: "forks", path: dirPath, sessionNode });
+        return okNode(
+          segment === "children"
+            ? { kind: "children", path: dirPath, sessionNode }
+            : { kind: "forks", path: dirPath, sessionNode },
+        );
       }
       if (!isValidSessionId(next)) return failed(`Invalid session id segment: ${next}`);
       const list = segment === "children" ? sessionNode.children : sessionNode.forks;
@@ -184,14 +233,17 @@ function resolveBranchPath(
   const branchPath = `${branchesPath}/${segment}`;
   let branch: HistoryBranchKind;
   if (segment === "discarded") {
-    if (!sessionNode.session.revert) return notFound(`Branch directory was not found: ${branchPath}`);
+    if (!sessionNode.session.revert)
+      return notFound(`Branch directory was not found: ${branchPath}`);
     branch = "discarded";
   } else if (isCanonicalGenerationDir(segment)) {
-    if (segment !== activeBranchDirName(sessionNode.session)) return notFound(`Branch directory was not found: ${branchPath}`);
+    if (segment !== activeBranchDirName(sessionNode.session))
+      return notFound(`Branch directory was not found: ${branchPath}`);
     branch = "active";
   } else return failed(`Invalid branch directory segment: ${segment}`);
   const branchIndex = index + 1;
-  if (branchIndex >= segments.length) return okNode({ kind: "branch", path: branchPath, sessionNode, branch });
+  if (branchIndex >= segments.length)
+    return okNode({ kind: "branch", path: branchPath, sessionNode, branch });
   const branchSegment = segments[branchIndex]!;
   const next = segments[branchIndex + 1];
   if (branchSegment === "meta.md") {
@@ -201,7 +253,8 @@ function resolveBranchPath(
   }
   if (branchSegment === "messages") {
     const messagesPath = `${branchPath}/messages`;
-    if (next === undefined) return okNode({ kind: "branchMessages", path: messagesPath, sessionNode, branch });
+    if (next === undefined)
+      return okNode({ kind: "branchMessages", path: messagesPath, sessionNode, branch });
     return resolveMessageFile(segments, branchIndex + 1, messagesPath, sessionNode, branch);
   }
   return failed(`Unknown path segment under branch: ${branchSegment}`);
@@ -218,8 +271,19 @@ function resolveMessageFile(
   const parsed = parseMessageFileName(name);
   if (!parsed) return failed(`Invalid message file name: ${name}`);
   if (index + 1 < segments.length) return failed(`Path continues past file: ${dirPath}/${name}`);
-  const file: HistoryFileRef = { sessionId: sessionNode.session.id, branch, file: "message", ordinal: parsed.ordinal };
-  return okNode({ kind: "file", path: `${dirPath}/${name}`, file, sessionNode, messageRole: parsed.role });
+  const file: HistoryFileRef = {
+    sessionId: sessionNode.session.id,
+    branch,
+    file: "message",
+    ordinal: parsed.ordinal,
+  };
+  return okNode({
+    kind: "file",
+    path: `${dirPath}/${name}`,
+    file,
+    sessionNode,
+    messageRole: parsed.role,
+  });
 }
 
 function findSelfSessionSegments(
@@ -232,7 +296,10 @@ function findSelfSessionSegments(
     if (visited.has(node.session.id)) return undefined;
     visited.add(node.session.id);
     if (node.session.id === selfSessionId) return segments;
-    for (const [list, relation] of [[node.children, "children"], [node.forks, "forks"]] as const) {
+    for (const [list, relation] of [
+      [node.children, "children"],
+      [node.forks, "forks"],
+    ] as const) {
       for (const child of list) {
         const found = visit(child, [...segments, relation, child.session.id]);
         if (found) return found;
@@ -258,9 +325,10 @@ async function enumerateDir(
 ): Promise<DirContents> {
   switch (node.kind) {
     case "root":
-      return contents([dirEntry("/sessions", "sessions")], [
-        { kind: "sessions", path: "/sessions", roots: node.roots },
-      ]);
+      return contents(
+        [dirEntry("/sessions", "sessions")],
+        [{ kind: "sessions", path: "/sessions", roots: node.roots }],
+      );
     case "sessions":
       return sessionChildren(node.roots, node.path);
     case "session":
@@ -272,7 +340,14 @@ async function enumerateDir(
       ]);
     case "messages": {
       const messages = await loadMessages(node.sessionNode.session.id);
-      return contents(messageEntries(node.path, node.sessionNode, "active", activeVisible(node.sessionNode, messages)));
+      return contents(
+        messageEntries(
+          node.path,
+          node.sessionNode,
+          "active",
+          activeVisible(node.sessionNode, messages),
+        ),
+      );
     }
     case "branches": {
       const sessionNode = node.sessionNode;
@@ -283,21 +358,36 @@ async function enumerateDir(
       ];
       if ((await discardedCount(sessionNode, loadMessages)) > 0) {
         entries.push(dirEntry(`${node.path}/discarded`, "discarded", "discarded"));
-        children.push({ kind: "branch", path: `${node.path}/discarded`, sessionNode, branch: "discarded" });
+        children.push({
+          kind: "branch",
+          path: `${node.path}/discarded`,
+          sessionNode,
+          branch: "discarded",
+        });
       }
       return contents(entries, children);
     }
     case "branch": {
-      if (node.branch === "discarded" && (await discardedCount(node.sessionNode, loadMessages)) === 0) return contents([]);
+      if (
+        node.branch === "discarded" &&
+        (await discardedCount(node.sessionNode, loadMessages)) === 0
+      )
+        return contents([]);
       return contents(branchDirEntries(node.sessionNode, node.path, node.branch), [
-        { kind: "branchMessages", path: `${node.path}/messages`, sessionNode: node.sessionNode, branch: node.branch },
+        {
+          kind: "branchMessages",
+          path: `${node.path}/messages`,
+          sessionNode: node.sessionNode,
+          branch: node.branch,
+        },
       ]);
     }
     case "branchMessages": {
       const messages = await loadMessages(node.sessionNode.session.id);
-      const visible = node.branch === "discarded"
-        ? discardedVisible(node.sessionNode, messages)
-        : activeVisible(node.sessionNode, messages);
+      const visible =
+        node.branch === "discarded"
+          ? discardedVisible(node.sessionNode, messages)
+          : activeVisible(node.sessionNode, messages);
       return contents(messageEntries(node.path, node.sessionNode, node.branch, visible));
     }
     case "children":
@@ -313,23 +403,45 @@ function contents(entries: HistoryDirEntry[], children: HistoryVirtualDirNode[] 
 
 function sessionChildren(nodes: readonly HistorySessionNode[], basePath: string): DirContents {
   const sorted = [...nodes].sort(compareSessionNodes);
-  const children = sorted.map((child): HistoryVirtualDirNode => ({ kind: "session", path: `${basePath}/${child.session.id}`, sessionNode: child }));
-  const entries = sorted.map((child) => dirEntry(`${basePath}/${child.session.id}`, child.session.id, sessionEntrySummary(child)));
+  const children = sorted.map(
+    (child): HistoryVirtualDirNode => ({
+      kind: "session",
+      path: `${basePath}/${child.session.id}`,
+      sessionNode: child,
+    }),
+  );
+  const entries = sorted.map((child) =>
+    dirEntry(`${basePath}/${child.session.id}`, child.session.id, sessionEntrySummary(child)),
+  );
   return contents(entries, children);
 }
 
 function sessionDirEntries(node: HistorySessionNode, basePath: string): HistoryDirEntry[] {
   const sessionId = node.session.id;
   return [
-    fileEntry(`${basePath}/meta.md`, "meta.md", { sessionId, branch: "active", file: "sessionMeta" }),
-    dirEntry(`${basePath}/messages`, "messages"), dirEntry(`${basePath}/branches`, "branches"),
-    dirEntry(`${basePath}/children`, "children"), dirEntry(`${basePath}/forks`, "forks"),
+    fileEntry(`${basePath}/meta.md`, "meta.md", {
+      sessionId,
+      branch: "active",
+      file: "sessionMeta",
+    }),
+    dirEntry(`${basePath}/messages`, "messages"),
+    dirEntry(`${basePath}/branches`, "branches"),
+    dirEntry(`${basePath}/children`, "children"),
+    dirEntry(`${basePath}/forks`, "forks"),
   ];
 }
 
-function branchDirEntries(node: HistorySessionNode, basePath: string, branch: HistoryBranchKind): HistoryDirEntry[] {
+function branchDirEntries(
+  node: HistorySessionNode,
+  basePath: string,
+  branch: HistoryBranchKind,
+): HistoryDirEntry[] {
   return [
-    fileEntry(`${basePath}/meta.md`, "meta.md", { sessionId: node.session.id, branch, file: "branchMeta" }),
+    fileEntry(`${basePath}/meta.md`, "meta.md", {
+      sessionId: node.session.id,
+      branch,
+      file: "branchMeta",
+    }),
     dirEntry(`${basePath}/messages`, "messages"),
   ];
 }
@@ -342,26 +454,45 @@ function messageEntries(
 ): HistoryDirEntry[] {
   return messages.map(({ message, ordinal }) => {
     const name = messageFileName(ordinal, message.info.role);
-    const file: HistoryFileRef = { sessionId: sessionNode.session.id, branch, file: "message", ordinal };
+    const file: HistoryFileRef = {
+      sessionId: sessionNode.session.id,
+      branch,
+      file: "message",
+      ordinal,
+    };
     return fileEntry(`${dirPath}/${name}`, name, file, `${message.info.role} ${message.info.id}`);
   });
 }
 
-interface VisibleMessage { message: MessageWithParts; ordinal: number; }
-
-function visibleMessages(messages: readonly MessageWithParts[]): VisibleMessage[] {
-  return messages.filter((message) => !isHiddenHistoryMessage(message)).map((message, index) => ({ message, ordinal: index + 1 }));
+interface VisibleMessage {
+  message: MessageWithParts;
+  ordinal: number;
 }
 
-function activeVisible(sessionNode: HistorySessionNode, messages: readonly MessageWithParts[]): VisibleMessage[] {
+function visibleMessages(messages: readonly MessageWithParts[]): VisibleMessage[] {
+  return messages
+    .filter((message) => !isHiddenHistoryMessage(message))
+    .map((message, index) => ({ message, ordinal: index + 1 }));
+}
+
+function activeVisible(
+  sessionNode: HistorySessionNode,
+  messages: readonly MessageWithParts[],
+): VisibleMessage[] {
   return visibleMessages(activeSessionMessagesForSession(messages, sessionNode.session));
 }
 
-function discardedVisible(sessionNode: HistorySessionNode, messages: readonly MessageWithParts[]): VisibleMessage[] {
+function discardedVisible(
+  sessionNode: HistorySessionNode,
+  messages: readonly MessageWithParts[],
+): VisibleMessage[] {
   return visibleMessages(discardedSessionMessagesForSession(messages, sessionNode.session));
 }
 
-async function discardedCount(sessionNode: HistorySessionNode, loadMessages: HistoryMessagesLoader): Promise<number> {
+async function discardedCount(
+  sessionNode: HistorySessionNode,
+  loadMessages: HistoryMessagesLoader,
+): Promise<number> {
   if (!sessionNode.session.revert) return 0;
   const messages = await loadMessages(sessionNode.session.id);
   return discardedSessionMessagesForSession(messages, sessionNode.session).length;
@@ -390,15 +521,22 @@ function isCanonicalGenerationDir(segment: string): boolean {
   return digits !== undefined && digits === String(Number(digits)).padStart(4, "0");
 }
 
-function isValidSessionId(segment: string): boolean { return /^sess_[A-Za-z0-9._-]+$/.test(segment); }
+function isValidSessionId(segment: string): boolean {
+  return /^sess_[A-Za-z0-9._-]+$/.test(segment);
+}
 
-function splitVirtualSegments(input: string): { ok: true; segments: string[] } | { ok: false; error: string } {
+function splitVirtualSegments(
+  input: string,
+): { ok: true; segments: string[] } | { ok: false; error: string } {
   if (input === "/") return { ok: true, segments: [] };
-  if (!input.startsWith("/")) return { ok: false, error: `History path must be absolute: ${input}` };
+  if (!input.startsWith("/"))
+    return { ok: false, error: `History path must be absolute: ${input}` };
   const segments = input.slice(1).split("/");
   for (const segment of segments) {
-    if (segment.length === 0) return { ok: false, error: `Invalid empty path segment in: ${input}` };
-    if (segment === "." || segment === "..") return { ok: false, error: `Invalid path segment "${segment}" in: ${input}` };
+    if (segment.length === 0)
+      return { ok: false, error: `Invalid empty path segment in: ${input}` };
+    if (segment === "." || segment === "..")
+      return { ok: false, error: `Invalid path segment "${segment}" in: ${input}` };
   }
   return { ok: true, segments };
 }
@@ -416,14 +554,29 @@ function sessionEntrySummary(node: HistorySessionNode): string {
   return `${title} · updated ${updated}${node.missingParent ? " · missing parent" : ""}`;
 }
 
-function fileEntry(path: string, name: string, file: HistoryFileRef, summary?: string): HistoryDirEntry {
-  return summary === undefined ? { name, kind: "file", path, file } : { name, kind: "file", path, file, summary };
+function fileEntry(
+  path: string,
+  name: string,
+  file: HistoryFileRef,
+  summary?: string,
+): HistoryDirEntry {
+  return summary === undefined
+    ? { name, kind: "file", path, file }
+    : { name, kind: "file", path, file, summary };
 }
 
 function dirEntry(path: string, name: string, summary?: string): HistoryDirEntry {
-  return summary === undefined ? { name, kind: "directory", path } : { name, kind: "directory", path, summary };
+  return summary === undefined
+    ? { name, kind: "directory", path }
+    : { name, kind: "directory", path, summary };
 }
 
-function okNode(node: HistoryVirtualNode): HistoryResolveResult { return { ok: true, node, path: node.path }; }
-function failed(error: string): HistoryResolveResult { return { ok: false, status: "failed", error }; }
-function notFound(error: string): HistoryResolveResult { return { ok: false, status: "not_found", error }; }
+function okNode(node: HistoryVirtualNode): HistoryResolveResult {
+  return { ok: true, node, path: node.path };
+}
+function failed(error: string): HistoryResolveResult {
+  return { ok: false, status: "failed", error };
+}
+function notFound(error: string): HistoryResolveResult {
+  return { ok: false, status: "not_found", error };
+}

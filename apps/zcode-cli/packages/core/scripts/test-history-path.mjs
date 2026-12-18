@@ -94,12 +94,42 @@ function mainFixture() {
     session("sess_cycleB", { title: "Cycle B", parentID: "sess_cycleA", time: at(100) }),
     session("sess_cycleA", { title: "Cycle A", parentID: "sess_cycleB", time: at(110) }),
     session("sess_cycleLeaf", { title: "Cycle leaf", parentID: "sess_cycleA", time: at(105) }),
-    session("sess_sub", { title: "Subagent", parentID: "sess_alpha", taskType: "subagent_child", time: at(480) }),
-    session("sess_side", { title: "Side chat", parentID: "sess_alpha", taskType: "selection_side_chat", time: at(470) }),
-    session("sess_wf", { title: "Workflow", parentID: "sess_alpha", taskType: "workflow_child", time: at(460) }),
-    session("sess_nested", { title: "Nested", parentID: "sess_wf", taskType: "nested_workflow_child", time: at(450) }),
-    session("sess_fork", { title: "Fork", parentID: "sess_alpha", taskType: "fork", time: at(490) }),
-    session("sess_fork_child", { title: "Fork child", parentID: "sess_fork", taskType: "subagent_child", time: at(440) }),
+    session("sess_sub", {
+      title: "Subagent",
+      parentID: "sess_alpha",
+      taskType: "subagent_child",
+      time: at(480),
+    }),
+    session("sess_side", {
+      title: "Side chat",
+      parentID: "sess_alpha",
+      taskType: "selection_side_chat",
+      time: at(470),
+    }),
+    session("sess_wf", {
+      title: "Workflow",
+      parentID: "sess_alpha",
+      taskType: "workflow_child",
+      time: at(460),
+    }),
+    session("sess_nested", {
+      title: "Nested",
+      parentID: "sess_wf",
+      taskType: "nested_workflow_child",
+      time: at(450),
+    }),
+    session("sess_fork", {
+      title: "Fork",
+      parentID: "sess_alpha",
+      taskType: "fork",
+      time: at(490),
+    }),
+    session("sess_fork_child", {
+      title: "Fork child",
+      parentID: "sess_fork",
+      taskType: "subagent_child",
+      time: at(440),
+    }),
   ];
   const messagesById = {
     sess_alpha: [
@@ -202,8 +232,16 @@ test("T-H2 路径解析：/self 真实嵌套路径与非法段拒绝", () => {
   assert.equal(selfRel.path, "/sessions/sess_alpha/children/sess_wf/children/sess_nested/messages");
   const selfMsg = resolveOk(tree, "/self/messages/0001.user.md", "sess_nested");
   assert.equal(selfMsg.node.kind, "file");
-  assert.equal(selfMsg.path, "/sessions/sess_alpha/children/sess_wf/children/sess_nested/messages/0001.user.md");
-  assert.deepEqual(selfMsg.node.file, { sessionId: "sess_nested", branch: "active", file: "message", ordinal: 1 });
+  assert.equal(
+    selfMsg.path,
+    "/sessions/sess_alpha/children/sess_wf/children/sess_nested/messages/0001.user.md",
+  );
+  assert.deepEqual(selfMsg.node.file, {
+    sessionId: "sess_nested",
+    branch: "active",
+    file: "message",
+    ordinal: 1,
+  });
   assert.equal(selfMsg.node.messageRole, "user");
   assert.equal(isHistoryFileNode(selfMsg.node), true);
 
@@ -213,7 +251,10 @@ test("T-H2 路径解析：/self 真实嵌套路径与非法段拒绝", () => {
     "/sessions/sess_alpha/forks/sess_fork/children/sess_fork_child",
   );
   assert.equal(resolveOk(tree, "/self", "sess_orphan").path, "/sessions/sess_orphan");
-  assert.equal(resolveOk(tree, "/self", "sess_cycleB").path, "/sessions/sess_cycleA/children/sess_cycleB");
+  assert.equal(
+    resolveOk(tree, "/self", "sess_cycleB").path,
+    "/sessions/sess_cycleA/children/sess_cycleB",
+  );
   resolveFail(tree, "/self", "not_found", "sess_missing_self");
   resolveFail(tree, "/self", "not_found", undefined);
 
@@ -256,9 +297,17 @@ test("T-H2 路径解析：/self 真实嵌套路径与非法段拒绝", () => {
   assert.equal(gen0.node.branch, "active");
   const meta = resolveOk(tree, "/sessions/sess_alpha/meta.md");
   assert.equal(meta.node.kind, "file");
-  assert.deepEqual(meta.node.file, { sessionId: "sess_alpha", branch: "active", file: "sessionMeta" });
+  assert.deepEqual(meta.node.file, {
+    sessionId: "sess_alpha",
+    branch: "active",
+    file: "sessionMeta",
+  });
   const branchMeta = resolveOk(tree, "/sessions/sess_alpha/branches/gen-0000/meta.md");
-  assert.deepEqual(branchMeta.node.file, { sessionId: "sess_alpha", branch: "active", file: "branchMeta" });
+  assert.deepEqual(branchMeta.node.file, {
+    sessionId: "sess_alpha",
+    branch: "active",
+    file: "branchMeta",
+  });
 });
 
 test("T-H3 会话树：根会话、children/forks 归类、孤儿与环路", async () => {
@@ -281,10 +330,22 @@ test("T-H3 会话树：根会话、children/forks 归类、孤儿与环路", asy
   assert.equal(byId.size, sessions.length);
 
   const alpha = byId.get("sess_alpha");
-  assert.deepEqual(alpha.children.map((node) => node.session.id), ["sess_sub", "sess_side", "sess_wf"]);
-  assert.deepEqual(alpha.forks.map((node) => node.session.id), ["sess_fork"]);
-  assert.deepEqual(byId.get("sess_wf").children.map((node) => node.session.id), ["sess_nested"]);
-  assert.deepEqual(byId.get("sess_fork").children.map((node) => node.session.id), ["sess_fork_child"]);
+  assert.deepEqual(
+    alpha.children.map((node) => node.session.id),
+    ["sess_sub", "sess_side", "sess_wf"],
+  );
+  assert.deepEqual(
+    alpha.forks.map((node) => node.session.id),
+    ["sess_fork"],
+  );
+  assert.deepEqual(
+    byId.get("sess_wf").children.map((node) => node.session.id),
+    ["sess_nested"],
+  );
+  assert.deepEqual(
+    byId.get("sess_fork").children.map((node) => node.session.id),
+    ["sess_fork_child"],
+  );
   assert.equal(byId.get("sess_orphan").missingParent, true);
   assert.equal(byId.get("sess_orphan").session.parentID, "sess_missing_parent");
   for (const id of [
@@ -314,7 +375,10 @@ test("T-H3 会话树：根会话、children/forks 归类、孤儿与环路", asy
 
   const sessionsNode = resolveOk(tree, "/sessions");
   const sessionEntries = await listVirtualDir(sessionsNode.node, deps);
-  assert.deepEqual(sessionEntries.map((entry) => entry.name), tree.map((node) => node.session.id));
+  assert.deepEqual(
+    sessionEntries.map((entry) => entry.name),
+    tree.map((node) => node.session.id),
+  );
   assert.ok(sessionEntries.every((entry) => entry.kind === "directory"));
   assert.equal(sessionEntries[0].path, "/sessions/sess_alpha");
   assert.ok(sessionEntries[0].summary.includes("Alpha root"));
@@ -336,19 +400,38 @@ test("T-H3 会话树：根会话、children/forks 归类、孤儿与环路", asy
       ["forks", "directory", "/sessions/sess_alpha/forks"],
     ],
   );
-  assert.deepEqual(alphaEntries[0].file, { sessionId: "sess_alpha", branch: "active", file: "sessionMeta" });
+  assert.deepEqual(alphaEntries[0].file, {
+    sessionId: "sess_alpha",
+    branch: "active",
+    file: "sessionMeta",
+  });
 
-  const childEntries = await listVirtualDir(resolveOk(tree, "/sessions/sess_alpha/children").node, deps);
-  assert.deepEqual(childEntries.map((entry) => entry.name), ["sess_sub", "sess_side", "sess_wf"]);
+  const childEntries = await listVirtualDir(
+    resolveOk(tree, "/sessions/sess_alpha/children").node,
+    deps,
+  );
+  assert.deepEqual(
+    childEntries.map((entry) => entry.name),
+    ["sess_sub", "sess_side", "sess_wf"],
+  );
   assert.equal(childEntries[0].path, "/sessions/sess_alpha/children/sess_sub");
-  const forkEntries = await listVirtualDir(resolveOk(tree, "/sessions/sess_alpha/forks").node, deps);
-  assert.deepEqual(forkEntries.map((entry) => entry.name), ["sess_fork"]);
+  const forkEntries = await listVirtualDir(
+    resolveOk(tree, "/sessions/sess_alpha/forks").node,
+    deps,
+  );
+  assert.deepEqual(
+    forkEntries.map((entry) => entry.name),
+    ["sess_fork"],
+  );
   assert.equal(forkEntries[0].path, "/sessions/sess_alpha/forks/sess_fork");
 
   const nested = resolveOk(tree, "/sessions/sess_alpha/children/sess_wf/children/sess_nested");
   assert.equal(nested.node.kind, "session");
   assert.equal(nested.node.sessionNode.session.id, "sess_nested");
-  const forkChild = resolveOk(tree, "/sessions/sess_alpha/forks/sess_fork/children/sess_fork_child");
+  const forkChild = resolveOk(
+    tree,
+    "/sessions/sess_alpha/forks/sess_fork/children/sess_fork_child",
+  );
   assert.equal(forkChild.node.sessionNode.session.id, "sess_fork_child");
   assert.deepEqual(
     await listVirtualDir(resolveOk(tree, "/sessions/sess_beta/children").node, deps),
@@ -364,17 +447,26 @@ test("T-H3/T-H5 消息文件：命名、model-only 跳过、summary 与目录顺
   const messagesNode = resolveOk(tree, "/sessions/sess_alpha/messages");
   const entries = await listVirtualDir(messagesNode.node, deps);
 
-  assert.deepEqual(entries.map((entry) => entry.name), ["0001.user.md", "0002.assistant.md", "0003.assistant.md"]);
-  assert.deepEqual(entries.map((entry) => entry.path), [
-    "/sessions/sess_alpha/messages/0001.user.md",
-    "/sessions/sess_alpha/messages/0002.assistant.md",
-    "/sessions/sess_alpha/messages/0003.assistant.md",
-  ]);
-  assert.deepEqual(entries.map((entry) => entry.file), [
-    { sessionId: "sess_alpha", branch: "active", file: "message", ordinal: 1 },
-    { sessionId: "sess_alpha", branch: "active", file: "message", ordinal: 2 },
-    { sessionId: "sess_alpha", branch: "active", file: "message", ordinal: 3 },
-  ]);
+  assert.deepEqual(
+    entries.map((entry) => entry.name),
+    ["0001.user.md", "0002.assistant.md", "0003.assistant.md"],
+  );
+  assert.deepEqual(
+    entries.map((entry) => entry.path),
+    [
+      "/sessions/sess_alpha/messages/0001.user.md",
+      "/sessions/sess_alpha/messages/0002.assistant.md",
+      "/sessions/sess_alpha/messages/0003.assistant.md",
+    ],
+  );
+  assert.deepEqual(
+    entries.map((entry) => entry.file),
+    [
+      { sessionId: "sess_alpha", branch: "active", file: "message", ordinal: 1 },
+      { sessionId: "sess_alpha", branch: "active", file: "message", ordinal: 2 },
+      { sessionId: "sess_alpha", branch: "active", file: "message", ordinal: 3 },
+    ],
+  );
   const expectedSummaries = [
     ["user", "msg_a1"],
     ["assistant", "msg_a2"],
@@ -390,20 +482,38 @@ test("T-H3/T-H5 消息文件：命名、model-only 跳过、summary 与目录顺
 
   const branchMessagesNode = resolveOk(tree, "/sessions/sess_alpha/branches/gen-0000/messages");
   const branchEntries = await listVirtualDir(branchMessagesNode.node, deps);
-  assert.deepEqual(branchEntries.map((entry) => entry.name), entries.map((entry) => entry.name));
-  assert.deepEqual(branchEntries.map((entry) => entry.file), entries.map((entry) => entry.file));
-  assert.deepEqual(branchEntries.map((entry) => entry.path), [
-    "/sessions/sess_alpha/branches/gen-0000/messages/0001.user.md",
-    "/sessions/sess_alpha/branches/gen-0000/messages/0002.assistant.md",
-    "/sessions/sess_alpha/branches/gen-0000/messages/0003.assistant.md",
-  ]);
+  assert.deepEqual(
+    branchEntries.map((entry) => entry.name),
+    entries.map((entry) => entry.name),
+  );
+  assert.deepEqual(
+    branchEntries.map((entry) => entry.file),
+    entries.map((entry) => entry.file),
+  );
+  assert.deepEqual(
+    branchEntries.map((entry) => entry.path),
+    [
+      "/sessions/sess_alpha/branches/gen-0000/messages/0001.user.md",
+      "/sessions/sess_alpha/branches/gen-0000/messages/0002.assistant.md",
+      "/sessions/sess_alpha/branches/gen-0000/messages/0003.assistant.md",
+    ],
+  );
 
-  const branchDirEntries = await listVirtualDir(resolveOk(tree, "/sessions/sess_alpha/branches").node, deps);
-  assert.deepEqual(branchDirEntries.map((entry) => entry.name), ["gen-0000"]);
+  const branchDirEntries = await listVirtualDir(
+    resolveOk(tree, "/sessions/sess_alpha/branches").node,
+    deps,
+  );
+  assert.deepEqual(
+    branchDirEntries.map((entry) => entry.name),
+    ["gen-0000"],
+  );
   assert.equal(branchDirEntries[0].kind, "directory");
   assert.equal(branchDirEntries[0].path, "/sessions/sess_alpha/branches/gen-0000");
 
-  const genEntries = await listVirtualDir(resolveOk(tree, "/sessions/sess_alpha/branches/gen-0000").node, deps);
+  const genEntries = await listVirtualDir(
+    resolveOk(tree, "/sessions/sess_alpha/branches/gen-0000").node,
+    deps,
+  );
   assert.deepEqual(
     genEntries.map((entry) => [entry.name, entry.kind, entry.path]),
     [
@@ -411,44 +521,72 @@ test("T-H3/T-H5 消息文件：命名、model-only 跳过、summary 与目录顺
       ["messages", "directory", "/sessions/sess_alpha/branches/gen-0000/messages"],
     ],
   );
-  assert.deepEqual(genEntries[0].file, { sessionId: "sess_alpha", branch: "active", file: "branchMeta" });
+  assert.deepEqual(genEntries[0].file, {
+    sessionId: "sess_alpha",
+    branch: "active",
+    file: "branchMeta",
+  });
 
   const msgFile = resolveOk(tree, "/sessions/sess_alpha/messages/0003.assistant.md");
   assert.equal(msgFile.node.kind, "file");
   assert.equal(msgFile.node.messageRole, "assistant");
-  assert.deepEqual(msgFile.node.file, { sessionId: "sess_alpha", branch: "active", file: "message", ordinal: 3 });
+  assert.deepEqual(msgFile.node.file, {
+    sessionId: "sess_alpha",
+    branch: "active",
+    file: "message",
+    ordinal: 3,
+  });
 
   const asyncEntries = await listVirtualDir(messagesNode.node, {
     loadMessages: asyncLoaderFor(messagesById),
   });
-  assert.deepEqual(asyncEntries.map((entry) => entry.name), entries.map((entry) => entry.name));
+  assert.deepEqual(
+    asyncEntries.map((entry) => entry.name),
+    entries.map((entry) => entry.name),
+  );
 });
 
 test("T-H4 分支目录：gen-<branchGeneration>、discarded 残留条件与消息编号", async () => {
   const { tree, messagesById } = rewindFixture();
   const deps = { loadMessages: asyncLoaderFor(messagesById) };
 
-  const branchEntries = await listVirtualDir(resolveOk(tree, "/sessions/sess_rewind/branches").node, deps);
-  assert.deepEqual(branchEntries.map((entry) => entry.name), ["gen-0002", "discarded"]);
-  assert.deepEqual(branchEntries.map((entry) => entry.path), [
-    "/sessions/sess_rewind/branches/gen-0002",
-    "/sessions/sess_rewind/branches/discarded",
-  ]);
+  const branchEntries = await listVirtualDir(
+    resolveOk(tree, "/sessions/sess_rewind/branches").node,
+    deps,
+  );
+  assert.deepEqual(
+    branchEntries.map((entry) => entry.name),
+    ["gen-0002", "discarded"],
+  );
+  assert.deepEqual(
+    branchEntries.map((entry) => entry.path),
+    ["/sessions/sess_rewind/branches/gen-0002", "/sessions/sess_rewind/branches/discarded"],
+  );
   resolveFail(tree, "/sessions/sess_rewind/branches/gen-0000", "not_found");
   resolveFail(tree, "/sessions/sess_rewind/branches/gen-0001", "not_found");
   resolveFail(tree, "/sessions/sess_rewind/branches/gen-0003", "not_found");
 
-  const activeEntries = await listVirtualDir(resolveOk(tree, "/sessions/sess_rewind/messages").node, deps);
+  const activeEntries = await listVirtualDir(
+    resolveOk(tree, "/sessions/sess_rewind/messages").node,
+    deps,
+  );
   const genActiveEntries = await listVirtualDir(
     resolveOk(tree, "/sessions/sess_rewind/branches/gen-0002/messages").node,
     deps,
   );
-  assert.deepEqual(activeEntries.map((entry) => entry.name), ["0001.user.md"]);
-  assert.deepEqual(activeEntries.map((entry) => entry.file), [
-    { sessionId: "sess_rewind", branch: "active", file: "message", ordinal: 1 },
-  ]);
+  assert.deepEqual(
+    activeEntries.map((entry) => entry.name),
+    ["0001.user.md"],
+  );
+  assert.deepEqual(
+    activeEntries.map((entry) => entry.file),
+    [{ sessionId: "sess_rewind", branch: "active", file: "message", ordinal: 1 }],
+  );
   assert.ok(activeEntries[0].summary.includes("msg_r1"));
-  assert.deepEqual(genActiveEntries.map((entry) => entry.file), activeEntries.map((entry) => entry.file));
+  assert.deepEqual(
+    genActiveEntries.map((entry) => entry.file),
+    activeEntries.map((entry) => entry.file),
+  );
   assert.equal(
     genActiveEntries[0].path,
     "/sessions/sess_rewind/branches/gen-0002/messages/0001.user.md",
@@ -458,10 +596,13 @@ test("T-H4 分支目录：gen-<branchGeneration>、discarded 残留条件与消�
   assert.equal(discarded.node.kind, "branch");
   assert.equal(discarded.node.branch, "discarded");
   const discardedEntries = await listVirtualDir(discarded.node, deps);
-  assert.deepEqual(discardedEntries.map((entry) => [entry.name, entry.kind]), [
-    ["meta.md", "file"],
-    ["messages", "directory"],
-  ]);
+  assert.deepEqual(
+    discardedEntries.map((entry) => [entry.name, entry.kind]),
+    [
+      ["meta.md", "file"],
+      ["messages", "directory"],
+    ],
+  );
   assert.deepEqual(discardedEntries[0].file, {
     sessionId: "sess_rewind",
     branch: "discarded",
@@ -471,11 +612,17 @@ test("T-H4 分支目录：gen-<branchGeneration>、discarded 残留条件与消�
     resolveOk(tree, "/sessions/sess_rewind/branches/discarded/messages").node,
     deps,
   );
-  assert.deepEqual(discardedMessages.map((entry) => entry.name), ["0001.user.md", "0002.assistant.md"]);
-  assert.deepEqual(discardedMessages.map((entry) => entry.file), [
-    { sessionId: "sess_rewind", branch: "discarded", file: "message", ordinal: 1 },
-    { sessionId: "sess_rewind", branch: "discarded", file: "message", ordinal: 2 },
-  ]);
+  assert.deepEqual(
+    discardedMessages.map((entry) => entry.name),
+    ["0001.user.md", "0002.assistant.md"],
+  );
+  assert.deepEqual(
+    discardedMessages.map((entry) => entry.file),
+    [
+      { sessionId: "sess_rewind", branch: "discarded", file: "message", ordinal: 1 },
+      { sessionId: "sess_rewind", branch: "discarded", file: "message", ordinal: 2 },
+    ],
+  );
   assert.ok(discardedMessages[0].summary.includes("msg_r2"));
   assert.ok(discardedMessages[1].summary.includes("msg_r3"));
   assert.ok(discardedMessages.every((entry) => !entry.summary.includes("msg_hidden")));
@@ -484,14 +631,26 @@ test("T-H4 分支目录：gen-<branchGeneration>、discarded 残留条件与消�
     resolveOk(tree, "/sessions/sess_rewind_empty/branches").node,
     deps,
   );
-  assert.deepEqual(emptyBranchEntries.map((entry) => entry.name), ["gen-0001"]);
+  assert.deepEqual(
+    emptyBranchEntries.map((entry) => entry.name),
+    ["gen-0001"],
+  );
   const emptyDiscardedNode = resolveOk(tree, "/sessions/sess_rewind_empty/branches/discarded");
   assert.deepEqual(await listVirtualDir(emptyDiscardedNode.node, deps), []);
-  const emptyWalk = await walkVirtualFiles(resolveOk(tree, "/sessions/sess_rewind_empty").node, deps);
+  const emptyWalk = await walkVirtualFiles(
+    resolveOk(tree, "/sessions/sess_rewind_empty").node,
+    deps,
+  );
   assert.ok(emptyWalk.every((entry) => !entry.path.includes("/discarded/")));
 
-  const plainBranches = await listVirtualDir(resolveOk(tree, "/sessions/sess_plain/branches").node, deps);
-  assert.deepEqual(plainBranches.map((entry) => entry.name), ["gen-0000"]);
+  const plainBranches = await listVirtualDir(
+    resolveOk(tree, "/sessions/sess_plain/branches").node,
+    deps,
+  );
+  assert.deepEqual(
+    plainBranches.map((entry) => entry.name),
+    ["gen-0000"],
+  );
   resolveFail(tree, "/sessions/sess_plain/branches/discarded", "not_found");
 });
 
@@ -525,7 +684,9 @@ test("T-H3 walkVirtualFiles 递归收集并排序，加载器按会话缓存", a
   ]) {
     assert.ok(paths.has(expected), expected);
   }
-  assert.ok(!files.some((entry) => entry.path.includes("0004") || entry.summary?.includes("msg_a3")));
+  assert.ok(
+    !files.some((entry) => entry.path.includes("0004") || entry.summary?.includes("msg_a3")),
+  );
 
   const countBySession = new Map();
   for (const id of calls) countBySession.set(id, (countBySession.get(id) ?? 0) + 1);
@@ -544,36 +705,62 @@ test("T-H3 walkVirtualFiles 递归收集并排序，加载器按会话缓存", a
   });
   assert.ok(rootFiles.some((entry) => entry.path === "/sessions/sess_orphan/meta.md"));
   assert.ok(rootFiles.some((entry) => entry.path === "/sessions/sess_beta/messages/0001.user.md"));
-  assert.ok(rootFiles.some((entry) => entry.path === "/sessions/sess_cycleA/children/sess_cycleB/meta.md"));
+  assert.ok(
+    rootFiles.some((entry) => entry.path === "/sessions/sess_cycleA/children/sess_cycleB/meta.md"),
+  );
   assert.ok(rootFiles.every((entry) => entry.path.startsWith("/sessions/")));
 });
 
 test("glob 匹配：* 单段、** 零或多段、? 单字符、其余字面量、不区分大小写", () => {
   assert.equal(matchHistoryGlob("/sessions/sess_alpha/meta.md", "/sessions/*/meta.md"), true);
-  assert.equal(matchHistoryGlob("/sessions/sess_alpha/children/sess_wf/meta.md", "/sessions/*/meta.md"), false);
-  assert.equal(matchHistoryGlob("/sessions/sess_alpha/children/sess_wf/meta.md", "/sessions/**/meta.md"), true);
+  assert.equal(
+    matchHistoryGlob("/sessions/sess_alpha/children/sess_wf/meta.md", "/sessions/*/meta.md"),
+    false,
+  );
+  assert.equal(
+    matchHistoryGlob("/sessions/sess_alpha/children/sess_wf/meta.md", "/sessions/**/meta.md"),
+    true,
+  );
   assert.equal(matchHistoryGlob("/sessions/meta.md", "/sessions/**/meta.md"), true);
   assert.equal(matchHistoryGlob("/meta.md", "/**/meta.md"), true);
   assert.equal(matchHistoryGlob("/sessions/sess_alpha", "/sessions/sess_alpha/**"), true);
-  assert.equal(matchHistoryGlob("/sessions/sess_alpha/children/sess_wf", "/sessions/sess_alpha/**"), true);
   assert.equal(
-    matchHistoryGlob("/sessions/sess_alpha/messages/0001.user.md", "/sessions/sess_alpha/messages/*.user.md"),
+    matchHistoryGlob("/sessions/sess_alpha/children/sess_wf", "/sessions/sess_alpha/**"),
     true,
   );
   assert.equal(
-    matchHistoryGlob("/sessions/sess_alpha/messages/0001.user.md", "/sessions/sess_alpha/messages/*.assistant.md"),
-    false,
-  );
-  assert.equal(
-    matchHistoryGlob("/sessions/sess_alpha/messages/0001.user.md", "/sessions/sess_alpha/messages/000?.user.md"),
+    matchHistoryGlob(
+      "/sessions/sess_alpha/messages/0001.user.md",
+      "/sessions/sess_alpha/messages/*.user.md",
+    ),
     true,
   );
   assert.equal(
-    matchHistoryGlob("/sessions/sess_alpha/messages/00001.user.md", "/sessions/sess_alpha/messages/000?.user.md"),
+    matchHistoryGlob(
+      "/sessions/sess_alpha/messages/0001.user.md",
+      "/sessions/sess_alpha/messages/*.assistant.md",
+    ),
     false,
   );
   assert.equal(
-    matchHistoryGlob("/sessions/sess_alpha/messages/000.user.md", "/sessions/sess_alpha/messages/000?.user.md"),
+    matchHistoryGlob(
+      "/sessions/sess_alpha/messages/0001.user.md",
+      "/sessions/sess_alpha/messages/000?.user.md",
+    ),
+    true,
+  );
+  assert.equal(
+    matchHistoryGlob(
+      "/sessions/sess_alpha/messages/00001.user.md",
+      "/sessions/sess_alpha/messages/000?.user.md",
+    ),
+    false,
+  );
+  assert.equal(
+    matchHistoryGlob(
+      "/sessions/sess_alpha/messages/000.user.md",
+      "/sessions/sess_alpha/messages/000?.user.md",
+    ),
     false,
   );
   assert.equal(matchHistoryGlob("/a/(b).md", "/a/(b).md"), true);
@@ -584,11 +771,20 @@ test("glob 匹配：* 单段、** 零或多段、? 单字符、其余字面量�
   assert.equal(matchHistoryGlob("/a/x.md", "/a/[x].md"), false);
   assert.equal(matchHistoryGlob("/a/a+c.md", "/a/a+c.md"), true);
   assert.equal(matchHistoryGlob("/a/abc.md", "/a/a+c.md"), false);
-  assert.equal(matchHistoryGlob("/sessions/SESS_ALPHA/META.MD", "/sessions/sess_alpha/meta.md"), true);
-  assert.equal(matchHistoryGlob("/sessions/sess_alpha/meta.md", "/SESSIONS/SESS_ALPHA/META.MD"), true);
+  assert.equal(
+    matchHistoryGlob("/sessions/SESS_ALPHA/META.MD", "/sessions/sess_alpha/meta.md"),
+    true,
+  );
+  assert.equal(
+    matchHistoryGlob("/sessions/sess_alpha/meta.md", "/SESSIONS/SESS_ALPHA/META.MD"),
+    true,
+  );
 
   const compiled = compileHistoryGlob("/sessions/**/messages/000?.user.md");
-  assert.equal(compiled.test("/sessions/sess_alpha/children/sess_nested/messages/0002.user.md"), true);
+  assert.equal(
+    compiled.test("/sessions/sess_alpha/children/sess_nested/messages/0002.user.md"),
+    true,
+  );
   assert.equal(compiled.test("/sessions/sess_alpha/messages/0002.user.md"), true);
   assert.equal(compiled.test("/sessions/sess_alpha/messages/0002.assistant.md"), false);
   assert.equal(matchHistoryGlobSegments(["sessions", "a", "b"], ["sessions", "**", "b"]), true);

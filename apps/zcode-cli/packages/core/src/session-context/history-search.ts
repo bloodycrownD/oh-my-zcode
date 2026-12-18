@@ -78,7 +78,12 @@ export async function readHistory(
     return historyFailureOutput("read", resolved.status, resolved.error, param.path);
   }
   if (resolved.node.kind !== "file") {
-    return historyFailureOutput("read", "failed", `Path is not a file: ${resolved.path}`, resolved.path);
+    return historyFailureOutput(
+      "read",
+      "failed",
+      `Path is not a file: ${resolved.path}`,
+      resolved.path,
+    );
   }
   const rendered = await renderHistoryVirtualFile(
     resolved.node,
@@ -180,8 +185,7 @@ export async function grepHistory(
       };
       const before =
         beforeCount > 0 ? lines.slice(Math.max(0, lineIndex - beforeCount), lineIndex) : [];
-      const after =
-        afterCount > 0 ? lines.slice(lineIndex + 1, lineIndex + 1 + afterCount) : [];
+      const after = afterCount > 0 ? lines.slice(lineIndex + 1, lineIndex + 1 + afterCount) : [];
       if (before.length > 0) match.before = before;
       if (after.length > 0) match.after = after;
       matches.push(match);

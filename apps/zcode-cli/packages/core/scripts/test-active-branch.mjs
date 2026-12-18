@@ -182,9 +182,7 @@ test("isHiddenHistoryMessage 只命中 model-only 的 user 消息", () => {
   );
   assert.equal(isHiddenHistoryMessage(userMessage("msg_3", "default")), false);
   assert.equal(
-    isHiddenHistoryMessage(
-      assistantMessage("msg_4", "assistant", { visibility: "model-only" }),
-    ),
+    isHiddenHistoryMessage(assistantMessage("msg_4", "assistant", { visibility: "model-only" })),
     false,
   );
 });

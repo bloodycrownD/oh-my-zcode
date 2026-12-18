@@ -22,19 +22,18 @@ const {
   HistoryOutputSchema,
   HistoryReadParamSchema,
 } = await import("@zcode/contracts");
-const { listHistory, readHistory, globHistory, grepHistory } = await import(
-  "../src/session-context/history-search.js"
-);
+const { listHistory, readHistory, globHistory, grepHistory } =
+  await import("../src/session-context/history-search.js");
 const { formatHistoryModelContent } = await import("../src/session-context/history-format.js");
 const { validateJsonSchemaValue } = await import("../src/tool/json-schema.js");
 const { renderMessageFile } = await import("../src/session-context/history-content.js");
 const { historyToolEntry } = await import("../src/tool/handlers/history.js");
-const { readSessionContextToolEntry } = await import("../src/tool/handlers/read-session-context.js");
+const { readSessionContextToolEntry } =
+  await import("../src/tool/handlers/read-session-context.js");
 const { builtInTools, registerBuiltInTools } = await import("../src/tool/handlers/index.js");
 const { READ_ONLY_TOOLS } = await import("../src/tool/scheduler.js");
-const { EXPLORE_AGENT_ALLOWED_TOOLS, EXPLORE_AGENT_EMBEDDED_SEARCH_ALLOWED_TOOLS } = await import(
-  "../src/subagent/explore-tools.js"
-);
+const { EXPLORE_AGENT_ALLOWED_TOOLS, EXPLORE_AGENT_EMBEDDED_SEARCH_ALLOWED_TOOLS } =
+  await import("../src/subagent/explore-tools.js");
 const { ACTIVE_TOOL_IDS } = await import("@zcode/magic-context");
 const { workflowActorToolPolicy } = await import(
   new URL("../../bootstrap/src/app/workflow-actor-tools.ts", import.meta.url).href
@@ -289,7 +288,10 @@ test("T-H1 输入 schema 校验：四种 action 合法 param、拒绝非法输�
   ]);
 
   assertBothValid({ action: "list", param: {} }, "list minimal");
-  assertBothValid({ action: "list", param: { path: "/self", limit: 1000, offset: 0 } }, "list full");
+  assertBothValid(
+    { action: "list", param: { path: "/self", limit: 1000, offset: 0 } },
+    "list full",
+  );
   assertBothValid({ action: "read", param: { path: "/self/meta.md" } }, "read minimal");
   assertBothValid(
     {
@@ -300,7 +302,10 @@ test("T-H1 输入 schema 校验：四种 action 合法 param、拒绝非法输�
   );
   assertBothValid({ action: "glob", param: { pattern: "**/*.md" } }, "glob minimal");
   assertBothValid(
-    { action: "glob", param: { pattern: "a".repeat(1000), path: "/sessions", limit: 1000, offset: 5 } },
+    {
+      action: "glob",
+      param: { pattern: "a".repeat(1000), path: "/sessions", limit: 1000, offset: 5 },
+    },
     "glob full",
   );
   assertBothValid({ action: "grep", param: { pattern: "needle" } }, "grep minimal");
@@ -444,10 +449,7 @@ test("T-H6 list：目录条目、排序、分页与文件当目录报错", async
   );
   assert.deepEqual(
     children.output.entries.map((entry) => entry.path),
-    [
-      "/sessions/sess_root/children/sess_child",
-      "/sessions/sess_root/children/sess_side",
-    ],
+    ["/sessions/sess_root/children/sess_child", "/sessions/sess_root/children/sess_side"],
   );
 
   const forks = await runHistory(
@@ -489,11 +491,9 @@ test("T-H6 list：目录条目、排序、分页与文件当目录报错", async
   assert.equal(page2.output.truncated, false);
   assert.equal(page2.output.nextOffset, undefined);
 
-  const selfList = await runHistory(
-    { action: "list", param: { path: "/self/messages" } },
-    data,
-    { sessionId: "sess_grandchild" },
-  );
+  const selfList = await runHistory({ action: "list", param: { path: "/self/messages" } }, data, {
+    sessionId: "sess_grandchild",
+  });
   assert.deepEqual(
     selfList.output.entries.map((entry) => entry.path),
     ["/sessions/sess_root/children/sess_child/children/sess_grandchild/messages/0001.user.md"],
@@ -508,7 +508,10 @@ test("T-H6 list：目录条目、排序、分页与文件当目录报错", async
   assert.match(fileAsDir.output.error, /not a directory/i);
   assert.match(fileAsDir.modelContent, /^History list failed: /);
 
-  const missing = await runHistory({ action: "list", param: { path: "/sessions/sess_missing" } }, data);
+  const missing = await runHistory(
+    { action: "list", param: { path: "/sessions/sess_missing" } },
+    data,
+  );
   assert.equal(missing.output.status, "not_found");
   assert.equal(missing.output.source, "none");
 });
@@ -569,10 +572,7 @@ test("T-H7 read：行 offset/limit、行号、续读拼接、not_found 与目录
   assert.equal(page2.output.endLine, 10);
   assert.equal(page2.output.truncated, false);
   assert.equal(page2.output.nextOffset, undefined);
-  assert.equal(
-    `${page1.output.content}\n${page2.output.content}`,
-    fullLines.slice(2).join("\n"),
-  );
+  assert.equal(`${page1.output.content}\n${page2.output.content}`, fullLines.slice(2).join("\n"));
 
   const shortPage = await runHistory(
     { action: "read", param: { path: filePath, offset: 7, limit: 2 } },
@@ -636,11 +636,9 @@ test("T-H7 read：行 offset/limit、行号、续读拼接、not_found 与目录
   );
   assert.equal(traversal.output.status, "failed");
 
-  const selfRead = await runHistory(
-    { action: "read", param: { path: "/self/meta.md" } },
-    data,
-    { sessionId: "sess_child" },
-  );
+  const selfRead = await runHistory({ action: "read", param: { path: "/self/meta.md" } }, data, {
+    sessionId: "sess_child",
+  });
   assert.equal(selfRead.output.status, "success");
   assert.equal(selfRead.output.path, "/sessions/sess_root/children/sess_child/meta.md");
 });
@@ -769,7 +767,10 @@ test("T-H9 grep：正则、-i、排序与三种 output_mode", async () => {
   const data = standardData();
   const messagesPath = "/sessions/sess_root/messages";
 
-  const content = await runHistory({ action: "grep", param: { path: messagesPath, pattern: "needle" } }, data);
+  const content = await runHistory(
+    { action: "grep", param: { path: messagesPath, pattern: "needle" } },
+    data,
+  );
   assert.equal(content.output.status, "success");
   assert.equal(content.output.source, "local");
   assert.equal(content.output.truncated, false);
@@ -891,9 +892,7 @@ test("T-H9 grep：-A/-B/-C 上下文同文件边界、glob/path 限定与 -n", a
     ),
   );
   assert.ok(
-    context.modelContent.includes(
-      "/sessions/sess_root/messages/0004.assistant.md-7- line before",
-    ),
+    context.modelContent.includes("/sessions/sess_root/messages/0004.assistant.md-7- line before"),
   );
   assert.ok(
     context.modelContent.includes(
@@ -1145,7 +1144,10 @@ test("T-H10 预算：read 分页/单行截断、list 单条摘要截断、grep �
   assert.ok(readPages >= 1);
 
   const hugeHead = await runHistory(
-    { action: "read", param: { path: "/sessions/sess_budget/messages/0002.assistant.md", offset: 1, limit: 10 } },
+    {
+      action: "read",
+      param: { path: "/sessions/sess_budget/messages/0002.assistant.md", offset: 1, limit: 10 },
+    },
     data,
   );
   assert.equal(hugeHead.output.status, "success");
@@ -1155,7 +1157,10 @@ test("T-H10 预算：read 分页/单行截断、list 单条摘要截断、grep �
   assertWithinBudget(hugeHead.output, hugeHead.modelContent);
 
   const hugeLineRead = await runHistory(
-    { action: "read", param: { path: "/sessions/sess_budget/messages/0002.assistant.md", offset: 7, limit: 10 } },
+    {
+      action: "read",
+      param: { path: "/sessions/sess_budget/messages/0002.assistant.md", offset: 7, limit: 10 },
+    },
     data,
   );
   assert.equal(hugeLineRead.output.startLine, 7);
@@ -1168,7 +1173,10 @@ test("T-H10 预算：read 分页/单行截断、list 单条摘要截断、grep �
   assertWithinBudget(hugeLineRead.output, hugeLineRead.modelContent);
 
   const afterHuge = await runHistory(
-    { action: "read", param: { path: "/sessions/sess_budget/messages/0002.assistant.md", offset: 8, limit: 10 } },
+    {
+      action: "read",
+      param: { path: "/sessions/sess_budget/messages/0002.assistant.md", offset: 8, limit: 10 },
+    },
     data,
   );
   assert.equal(afterHuge.output.status, "success");
@@ -1369,15 +1377,23 @@ test("T-H10 预算：glob/list 累积截断与单条超长路径截断、确定�
   assert.equal(longGlob.output.nextOffset, 1);
   assert.equal(longGlob.output.paths.length, 1);
   assert.ok(longGlob.output.paths[0].startsWith("/sessions/sess_aaa"));
-  assert.ok(longGlob.output.paths[0].length < `/sessions/${longId}/branches/gen-0000/meta.md`.length);
+  assert.ok(
+    longGlob.output.paths[0].length < `/sessions/${longId}/branches/gen-0000/meta.md`.length,
+  );
   assertWithinBudget(longGlob.output, longGlob.modelContent);
 
   const data = standardData();
   const inputs = [
     { action: "list", param: { path: "/sessions/sess_root/messages", limit: 3 } },
-    { action: "read", param: { path: "/sessions/sess_root/messages/0004.assistant.md", offset: 2, limit: 4 } },
+    {
+      action: "read",
+      param: { path: "/sessions/sess_root/messages/0004.assistant.md", offset: 2, limit: 4 },
+    },
     { action: "glob", param: { path: "/sessions/sess_root/messages", pattern: "*.md", limit: 3 } },
-    { action: "grep", param: { path: "/sessions/sess_root/messages", pattern: "root", head_limit: 2 } },
+    {
+      action: "grep",
+      param: { path: "/sessions/sess_root/messages", pattern: "root", head_limit: 2 },
+    },
     {
       action: "grep",
       param: {
@@ -1466,7 +1482,10 @@ test("T-H11 handler：四种 action 的 formatModelContent、sessionStore 缺失
     data,
   );
   assert.equal(globRun.output.paths.length, 1);
-  assert.equal(globRun.modelContent.startsWith("/sessions/sess_root/messages/0001.user.md\n\n共 2 条"), true);
+  assert.equal(
+    globRun.modelContent.startsWith("/sessions/sess_root/messages/0001.user.md\n\n共 2 条"),
+    true,
+  );
 
   const grepRun = await runHistory(
     {
@@ -1492,7 +1511,11 @@ test("T-H11 handler：四种 action 的 formatModelContent、sessionStore 缺失
   const filesRun = await runHistory(
     {
       action: "grep",
-      param: { path: "/sessions/sess_root/messages", pattern: "needle", output_mode: "files_with_matches" },
+      param: {
+        path: "/sessions/sess_root/messages",
+        pattern: "needle",
+        output_mode: "files_with_matches",
+      },
     },
     data,
   );
@@ -1527,14 +1550,15 @@ test("T-H11 handler：四种 action 的 formatModelContent、sessionStore 缺失
   assert.deepEqual(listRun.calls.listSessions[0], { includeArchived: true });
   assert.equal(listRun.calls.messages.length, 0);
 
-  const selfRun = await runHistory(
-    { action: "list", param: { path: "/self/messages" } },
-    data,
-    { sessionId: "sess_other" },
-  );
+  const selfRun = await runHistory({ action: "list", param: { path: "/self/messages" } }, data, {
+    sessionId: "sess_other",
+  });
   assert.deepEqual(
     selfRun.output.entries.map((entry) => entry.path),
-    ["/sessions/sess_other/messages/0001.user.md", "/sessions/sess_other/messages/0002.assistant.md"],
+    [
+      "/sessions/sess_other/messages/0001.user.md",
+      "/sessions/sess_other/messages/0002.assistant.md",
+    ],
   );
 
   let modelAccesses = 0;
@@ -1550,7 +1574,10 @@ test("T-H11 handler：四种 action 的 formatModelContent、sessionStore 缺失
       throw new Error("History must not touch context.model");
     },
   });
-  const guarded = await historyHandler({ action: "list", param: { path: "/sessions" } }, guardedContext);
+  const guarded = await historyHandler(
+    { action: "list", param: { path: "/sessions" } },
+    guardedContext,
+  );
   assert.equal(modelAccesses, 0);
   assert.equal(guarded.status, "success");
   HistoryOutputSchema.parse(guarded);
@@ -1631,7 +1658,10 @@ test("T-H12 注册与元数据：builtInTools、ToolEntry 字段与 registerBuil
   assert.deepEqual(historyToolEntry.permission.patternSources, ["toolName", "input"]);
   assert.deepEqual(historyToolEntry.permission.alwaysAllowPatternSources, ["toolName"]);
   assert.equal(historyToolEntry.permission.denyPriority, "beforeAsk");
-  assert.equal(historyToolEntry.permission.permission, readSessionContextToolEntry.permission.permission);
+  assert.equal(
+    historyToolEntry.permission.permission,
+    readSessionContextToolEntry.permission.permission,
+  );
 
   assert.deepEqual(historyToolEntry.resultBudget, {
     maxInlineBytes: HISTORY_OUTPUT_MAX_BYTES,
@@ -1683,10 +1713,12 @@ test("T-H12 注册与元数据：builtInTools、ToolEntry 字段与 registerBuil
 
   const withCtx = registerWith({ includeMagicContextTools: true });
   assert.ok(withCtx.includes(HISTORY_TOOL_NAME));
-  assert.deepEqual(
-    withCtx.filter((name) => name.startsWith("ctx_")).sort(),
-    ["ctx_expand", "ctx_memory", "ctx_reduce", "ctx_search"],
-  );
+  assert.deepEqual(withCtx.filter((name) => name.startsWith("ctx_")).sort(), [
+    "ctx_expand",
+    "ctx_memory",
+    "ctx_reduce",
+    "ctx_search",
+  ]);
 
   assert.deepEqual(HistoryListParamSchema.parse({}), { path: "/", limit: 100, offset: 0 });
   assert.deepEqual(HistoryReadParamSchema.parse({ path: "/x" }), {
@@ -1765,7 +1797,8 @@ test("history-search 纯函数接受只读加载器，不依赖 SessionStorePort
 
 test("T-H15 真 SQLite 集成：树嵌套、revert 分支、discarded、list/read/glob/grep 与分页", async () => {
   const { openStartupSqliteSessionStore } = await import(
-    new URL("../../adapters/dist/storage/session-store/sqlite-session-store.js", import.meta.url).href
+    new URL("../../adapters/dist/storage/session-store/sqlite-session-store.js", import.meta.url)
+      .href
   );
   const store = openStartupSqliteSessionStore({ dbPath: ":memory:" });
   try {
@@ -1816,7 +1849,12 @@ test("T-H15 真 SQLite 集成：树嵌套、revert 分支、discarded、list/rea
       textMessage("sess_sql_root", "user", "sql_m5", "sqlite fresh branch"),
       textMessage("sess_sql_root", "assistant", "sql_m6", "sqlite fresh answer"),
     ];
-    const childMessage = textMessage("sess_sql_child", "user", "sql_child_m1", "sqlite child message");
+    const childMessage = textMessage(
+      "sess_sql_child",
+      "user",
+      "sql_child_m1",
+      "sqlite child message",
+    );
     const forkMessage = textMessage(
       "sess_sql_fork",
       "assistant",
@@ -1880,7 +1918,10 @@ test("T-H15 真 SQLite 集成：树嵌套、revert 分支、discarded、list/rea
       ["/sessions/sess_sql_root/children/sess_sql_child"],
     );
 
-    const forks = await runSql({ action: "list", param: { path: "/sessions/sess_sql_root/forks" } });
+    const forks = await runSql({
+      action: "list",
+      param: { path: "/sessions/sess_sql_root/forks" },
+    });
     assert.deepEqual(
       forks.output.entries.map((entry) => entry.path),
       ["/sessions/sess_sql_root/forks/sess_sql_fork"],
@@ -1921,7 +1962,10 @@ test("T-H15 真 SQLite 集成：树嵌套、revert 分支、discarded、list/rea
       ["user sql_m3", "assistant sql_m4"],
     );
 
-    const meta = await runSql({ action: "read", param: { path: "/sessions/sess_sql_root/meta.md" } });
+    const meta = await runSql({
+      action: "read",
+      param: { path: "/sessions/sess_sql_root/meta.md" },
+    });
     assert.equal(meta.output.status, "success");
     assert.match(meta.output.content, /- messageCount: 4/);
     assert.match(meta.output.content, /- hiddenMessageCount: 1/);
@@ -1986,10 +2030,7 @@ test("T-H15 真 SQLite 集成：树嵌套、revert 分支、discarded、list/rea
       action: "read",
       param: { path: "/self/branches/discarded/meta.md" },
     });
-    assert.equal(
-      selfDiscarded.output.path,
-      "/sessions/sess_sql_root/branches/discarded/meta.md",
-    );
+    assert.equal(selfDiscarded.output.path, "/sessions/sess_sql_root/branches/discarded/meta.md");
 
     const discardedGlob = await runSql({
       action: "glob",

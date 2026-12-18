@@ -18,9 +18,8 @@ const {
   HistoryOutputSchema,
   HistoryReadParamSchema,
 } = await import("@zcode/contracts");
-const { listHistory, readHistory, globHistory, grepHistory } = await import(
-  "../src/session-context/history-search.js"
-);
+const { listHistory, readHistory, globHistory, grepHistory } =
+  await import("../src/session-context/history-search.js");
 const { formatHistoryModelContent } = await import("../src/session-context/history-format.js");
 const { renderMessageFile } = await import("../src/session-context/history-content.js");
 
@@ -114,29 +113,24 @@ function standardData() {
   const messagesBySession = {
     sess_root: [
       textMessage("sess_root", "user", "msg_r1", "root first question alpha"),
-      messageWithParts(
-        "sess_root",
-        "assistant",
-        "msg_r2",
-        [
-          textPart("sess_root", "msg_r2", "root first answer beta"),
-          {
-            id: "prt_reasoning_std",
-            sessionID: "sess_root",
-            messageID: "msg_r2",
-            type: "reasoning",
-            text: "needle hidden reasoning",
-          },
-          {
-            id: "prt_ignored_std",
-            sessionID: "sess_root",
-            messageID: "msg_r2",
-            type: "text",
-            text: "needle ignored text",
-            ignored: true,
-          },
-        ],
-      ),
+      messageWithParts("sess_root", "assistant", "msg_r2", [
+        textPart("sess_root", "msg_r2", "root first answer beta"),
+        {
+          id: "prt_reasoning_std",
+          sessionID: "sess_root",
+          messageID: "msg_r2",
+          type: "reasoning",
+          text: "needle hidden reasoning",
+        },
+        {
+          id: "prt_ignored_std",
+          sessionID: "sess_root",
+          messageID: "msg_r2",
+          type: "text",
+          text: "needle ignored text",
+          ignored: true,
+        },
+      ]),
       textMessage("sess_root", "user", "msg_rhidden", "hidden model only needle", {
         visibility: "model-only",
       }),
@@ -158,9 +152,7 @@ function standardData() {
       textMessage("sess_child", "assistant", "msg_child_2", "child answer"),
     ],
     sess_side: [textMessage("sess_side", "user", "msg_side_1", "side chat melon")],
-    sess_grandchild: [
-      textMessage("sess_grandchild", "user", "msg_grand_1", "grandchild plum"),
-    ],
+    sess_grandchild: [textMessage("sess_grandchild", "user", "msg_grand_1", "grandchild plum")],
     sess_fork: [textMessage("sess_fork", "user", "msg_fork_1", "fork content kiwi")],
   };
   return { sessions, messagesBySession };
@@ -334,10 +326,7 @@ test("T-H6 list：目录条目、确定性排序、分页与失败分类", async
   const children = await runList(data, { path: "/sessions/sess_root/children" });
   assert.deepEqual(
     children.entries.map((entry) => entry.path),
-    [
-      "/sessions/sess_root/children/sess_child",
-      "/sessions/sess_root/children/sess_side",
-    ],
+    ["/sessions/sess_root/children/sess_child", "/sessions/sess_root/children/sess_side"],
   );
 
   const forks = await runList(data, { path: "/sessions/sess_root/forks" });
@@ -395,9 +384,7 @@ test("T-H6 list：目录条目、确定性排序、分页与失败分类", async
   assert.equal(selfList.status, "success");
   assert.deepEqual(
     selfList.entries.map((entry) => entry.path),
-    [
-      "/sessions/sess_root/children/sess_child/children/sess_grandchild/messages/0001.user.md",
-    ],
+    ["/sessions/sess_root/children/sess_child/children/sess_grandchild/messages/0001.user.md"],
   );
 
   const fileAsDir = await runList(data, { path: "/sessions/sess_root/meta.md" });
@@ -564,11 +551,7 @@ test("T-H7 read：行 offset/limit、行号、续读拼接、not_found 与目录
   const traversal = await runRead(data, { path: "/sessions/../meta.md" });
   assert.equal(traversal.status, "failed");
 
-  const selfRead = await runRead(
-    data,
-    { path: "/self/meta.md" },
-    { selfSessionId: "sess_child" },
-  );
+  const selfRead = await runRead(data, { path: "/self/meta.md" }, { selfSessionId: "sess_child" });
   assert.equal(selfRead.status, "success");
   assert.equal(selfRead.path, "/sessions/sess_root/children/sess_child/meta.md");
   assert.match(selfRead.content, /- id: sess_child/);
@@ -977,11 +960,7 @@ test("T-H9 grep：-A/-B/-C 上下文同文件边界、glob/path 限定、-n 与�
         7,
         "child talking grape",
       ],
-      [
-        "/sessions/sess_root/children/sess_child/messages/0001.user.md",
-        7,
-        "child talking grape",
-      ],
+      ["/sessions/sess_root/children/sess_child/messages/0001.user.md", 7, "child talking grape"],
     ],
   );
 
@@ -1044,12 +1023,7 @@ test("T-H9 grep：-A/-B/-C 上下文同文件边界、glob/path 限定、-n 与�
   assert.equal(selfGrep.totalCount, 1);
   assert.deepEqual(
     selfGrep.matches.map((entry) => [entry.path, entry.line]),
-    [
-      [
-        "/sessions/sess_root/children/sess_child/children/sess_grandchild/messages/0001.user.md",
-        7,
-      ],
-    ],
+    [["/sessions/sess_root/children/sess_child/children/sess_grandchild/messages/0001.user.md", 7]],
   );
 
   const badRegex = await runGrep(data, { path: "/sessions", pattern: "(" });
