@@ -22,3 +22,13 @@ user:
 
 assistant:
 按 spec-generate 流程并行派出三个只读探索代理（核心钩子与用量数据；代理侧移除清单；界面与宿主侧移除清单），同步等待后汇总撰写 spec。探索得出的关键现状：转换口每个模型步都从原始历史重算，所以新压缩必须是确定性纯函数；上一轮 token 用量是在压缩后的请求上测得的，不能直接当触发依据（会来回抖动），要用原始历史的本地估算；条目没有回合标识，需按序列推导回合边界并保持工具调用与结果成对；提示消息需要登记为系统提醒来源；workflow actor 禁用 History，与"提示调用 History 恢复"冲突；旧历史有 9,522 条带标签的正文，剥离逻辑需保留并改名。
+
+user:
+方案我暂时不看了，我要休息了，但是我理解magic context的清理和spec设计管联性不大，这部分也是工作量最大的，你可以按照我们前面讨论的思路派遣异步子智能体进行拆解。并设置sleep terminal定时通知自己检查子agnet执行情况
+
+assistant:
+按包归属把清理拆成三条互不重叠的线并行派出后台子智能体：core/contracts/adapters；bootstrap/cli/整包删除/打包脚本/锁文件/根 package.json；shared/services/ui（含把 magic-context-tag.ts 改名为 legacy-section-tag.ts）。另挂每 20 分钟一次的定时自查。三线全部完成后我做了收口并提交到 beta/context-compression（未推送、未合并）：bc406248 删除 474 个文件、约 12.1 万行；cee49ee8 新增零残留门禁 apps/zcode-cli/packages/bootstrap/scripts/test-legacy-context-tool-removed.mjs（全仓搜索 magic-context 标识与 ctx_* 工具名，白名单只有 docs/、CHANGELOG.md、第三方声明与脚本自身）并登记进根 test:v4-perf。门禁结果：根类型检查与代理侧五个包类型检查通过，lint 0 错误，架构检查 0 违规，格式与行尾干净，中英文案各 5854 键一致，保留下来的测试全部通过。
+
+过程中的一次失误：收口时我为对比改动前后的 lint 告警执行了 git stash，把三条线的全部未提交成果存进了 stash，随后发现工作树是干净的；立刻 git stash pop 恢复并核对（474 个改动、362 个删除、新测试文件与改名都在），之后马上提交，成果未丢失。
+
+未决与遗留：新的程序化压缩尚未实现（等用户确认 spec）；beta 分支当前没有任何上下文压缩，不能当日常版本用。旧实时端到端测试已重写为不依赖 magic-context 的 3 个用例（模型切换、编辑重发、子代理活读），丢掉了关于收尾等待与后台落定记账的断言。第三方声明与清单（THIRD-PARTY-NOTICES.md 仍含 ai-tokenizer、inventory.json 里被改 package.json 的输入哈希已过期）没有重新生成，因为生成脚本要调用这台机器上损坏的 pnpm，需在 pnpm 可用的环境里跑 node scripts/licenses.mjs notices。旧的"应用记忆"开关归零迁移移到了 settingService 的读取处，只记日志不再弹提示。真机验收未做。
