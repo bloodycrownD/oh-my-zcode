@@ -27,10 +27,13 @@ import {
 } from "@/ToolCallBlocks/renderers/createWorkflowInput.js";
 import {
   describeWorkflowSubagentModel,
+  resolveWorkflowLaunchSubagentModel,
   workflowSubagentModelText,
   workflowSubagentModelTooltip,
 } from "@/components/workflow-timeline/subagent-model-label.js";
+import { useModelSelectionServiceView } from "@/hooks/useModelSelectionView.js";
 import { useWorkflowSubagentModelProviderName } from "@/hooks/useWorkflowSubagentModelProviderName.js";
+import { useBaseWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { isAmendWorkflowToolCall } from "@/lib/workflowToolNames.js";
 
@@ -138,7 +141,19 @@ export function WorkflowPermissionBlock({
   // 子代理模型：与并发上限同族的一条「用户自己提的条件」，
   // 而且比它更该说出口——批准的是「让这些子代理跑在另一个模型上」。入参到这里已被 resolveInput
   // 解析成规范串，所以窗上这个 id 就是真会被用上的那个。主代理不受影响，文案因此只说子代理。
-  const subagentModel = readWorkflowSubagentModel(request.raw);
+  // 不带 subagent_model 的新建 run 跑在设置页配置的默认工作流模型上，窗上照实说。
+  const modelSelectionRead = useModelSelectionServiceView(
+    useBaseWorkspaceServices().modelSelectionService,
+  );
+  const configuredWorkflowDefault =
+    modelSelectionRead.state.status === "ready"
+      ? modelSelectionRead.state.view.configuredWorkflowDefaultSelection
+      : undefined;
+  const subagentModel = resolveWorkflowLaunchSubagentModel({
+    explicit: readWorkflowSubagentModel(request.raw),
+    amend,
+    configuredWorkflowDefault,
+  });
   // 规范串只进 tooltip：屏幕上说模型名（必要时加思考强度），拼名规则与模型菜单同一条。
   const subagentModelProviderName = useWorkflowSubagentModelProviderName(workspacePath);
   const describedSubagentModel = useMemo(
