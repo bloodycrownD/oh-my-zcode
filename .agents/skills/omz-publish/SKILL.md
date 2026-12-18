@@ -22,7 +22,7 @@ tag 形如 `v1.0.5` → 根 package.json version 为 `1.0.5`（桌面 appVersion
 - [ ] CHANGELOG.md 定稿本版本 `## [x.y.z]` 段（从 [Unreleased] 挪入并加 compare 链接与日期；CI 会写入 Release 正文）
 - [ ] 确认新版本号 = 上一 tag 的 patch +1（+0.0.1 规则）
 - [ ] bump 根 package.json version（桌面端唯一版本来源；CLI 发版走独立 `pnpm release:cli`，不在此流程）
-- [ ] 按改动范围跑验证：至少根 `pnpm typecheck` + 相关测试；大版本跑全套门禁（根 typecheck/lint、cd apps/zcode-cli && pnpm typecheck 27/27、magic-context test:all、根 test:v4-perf、desktop 差分 typecheck-desktop-full、architecture check）
+- [ ] 按改动范围跑验证：至少根 `pnpm typecheck` + 相关测试；大版本跑全套门禁（根 typecheck/lint、cd apps/zcode-cli && pnpm typecheck、根 test:v4-perf、desktop 差分 typecheck-desktop-full、architecture check）
 - [ ] main 提交版本 bump + CHANGELOG（commit 勿含敏感文件）
 - [ ] git tag vX.Y.Z
 - [ ] git push origin vX.Y.Z   # 触发 Release Desktop 工作流

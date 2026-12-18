@@ -49,7 +49,8 @@
     "test:request-timing": "tsx --test scripts/test-request-timing.mjs",
     "test:command-concurrency": "tsx --test scripts/test-command-concurrency.mjs",
     "test:v4-turn-settled": "tsx --test scripts/test-v4-turn-settled-autodrain.mjs",
-    "test:mcp-live-recovery": "tsx --test scripts/test-mcp-live-recovery.mjs"
+    "test:mcp-live-recovery": "tsx --test scripts/test-mcp-live-recovery.mjs",
+    "test:legacy-context-tool-removed": "node scripts/test-legacy-context-tool-removed.mjs"
   },
   "dependencies": {
     "@zcode/adapters": "workspace:*",

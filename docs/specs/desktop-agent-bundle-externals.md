@@ -10,8 +10,6 @@
 
 并非所有依赖都能内联进 CJS 产物——`resolveBuildExternal()` 清单：
 
-- `@zcode/magic-context`：模块级 top-level await（`core/shared/sqlite.ts` 的
-  bun:sqlite / node:sqlite 可变说明符动态 import）+ 三处 `import.meta.url`，CJS 无法内联；
 - `@zcode/tui`：Ink/yoga 同样 top-level await，交原生加载；
 - `playwright-core` / `koffi`：运行时 package assets / 原生 `.node`。
 
@@ -20,8 +18,8 @@ external 在产物里是 `require("<包名>")`，只能靠 Node 目录向上查�
 
 ## 故障模式（已修复）
 
-`@zcode/magic-context` 是 **app-server 启动路径** 上唯一直接加载的 external，
-但它从未被暂存进桌面包。Worker 一启动就 `Cannot find module` 静默退出，Host 只看到
+历史上 `@zcode/magic-context`（已于 2026-12-19 移除）曾是 **app-server 启动路径** 上唯一直接加载的
+external，但它从未被暂存进桌面包。Worker 一启动就 `Cannot find module` 静默退出，Host 只看到
 非零退出，按 `transport_closed` 上报，界面显示「数据准备进程意外退出或连接中断」——
 文案完全指向不了真因。两处叠加：
 
@@ -34,7 +32,7 @@ external 在产物里是 `require("<包名>")`，只能靠 Node 目录向上查�
 ## 规则
 
 1. **external 依赖必须随 bundle 暂存**：`stage-agentBundle()` 按生产依赖闭包把
-   `AGENT_BUNDLE_RUNTIME_EXTERNAL_MODULES`（当前仅 `@zcode/magic-context`，闭包含
+   `AGENT_BUNDLE_RUNTIME_EXTERNAL_MODULES`（当前为空；曾有 `@zcode/magic-context`，闭包含
    `zod`、`ai-tokenizer`）平铺进 `glm/node_modules/`（realpath 拷贝，剔除包内
    `node_modules`/`.turbo`/`*.map`/`*.tsbuildinfo`）。`@zcode/tui` / `playwright-core`
    / `koffi` 不在 app-server 启动路径，刻意不平铺（见清单注释）。
@@ -56,9 +54,8 @@ external 在产物里是 `require("<包名>")`，只能靠 Node 目录向上查�
 - `node packages/desktop/bundled-agents/<platform>/glm/zcode.cjs --version` 输出版本号，
   stderr 无 `Cannot find module`（dev 与打包产物同口径）。
 - `zcode.cjs app-server --stdio --prepare-storage` 能吐出
-  `{"method":"startup/storagePath",...}` 帧（Host Worker 启动即 require
-  magic-context，此帧即证明加载成功）。
-- 打包产物 `resources/glm/node_modules/@zcode/magic-context/package.json`（及闭包成员）
+  `{"method":"startup/storagePath",...}` 帧（Host Worker 启动即完成 agent 加载，此帧即证明启动成功）。
+- 清单非空时，打包产物 `resources/glm/node_modules/<external>/package.json`（及闭包成员）
   存在；缺失时 `pnpm bundle:desktop` 在 `bundle:verify-agent-runtime-externals` 阶段失败。
 - 桌面启动不再出现 `startup.global.error.transport_closed`（「数据准备进程意外退出
   或连接中断」）且根因为 agent 缺依赖的场景。
