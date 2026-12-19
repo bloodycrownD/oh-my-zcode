@@ -155,19 +155,22 @@ async function readSettingsWithMeta(): Promise<ReadSettingsResult> {
         needsMigrationPersist: false,
       };
     }
-    // 旧原生「应用记忆」开关已退场：设置加载时无条件归零并回写，避免存量 true 继续送到运行时。
-    // 归零放在读取边界而不是某个设置分区里，用户无需进入已删除的分区也会完成迁移。
-    const retiredLegacyMemorySwitch = result.data.memoryEnabled === true;
-    const settings = retiredLegacyMemorySwitch
+    // 本项目不启用上游 ZCode 的记忆功能（后台提炼项目记忆并注入上下文；本项目用 History 工具按需检索原始记录）。
+    // 这是长期约定而不是一次性迁移：设置里没有对应入口，但旧配置、手改文件、宿主侧仍按该字段映射运行时偏好，
+    // 所以凡读到 memoryEnabled === true 一律按关闭处理并回写，保证它永不送到运行时。
+    // 判定放在读取边界而不是某个设置分区里，所有走 settingService.get() 的路径都适用。
+    const memorySwitchDisabledByPolicy = result.data.memoryEnabled === true;
+    const settings = memorySwitchDisabledByPolicy
       ? { ...result.data, memoryEnabled: false }
       : result.data;
-    if (retiredLegacyMemorySwitch) {
-      log("retiring legacy memoryEnabled switch in settings");
+    if (memorySwitchDisabledByPolicy) {
+      log("memoryEnabled is disabled by policy; forcing it off in settings");
     }
     debugLog("read result:", JSON.stringify(settings));
     return {
       settings,
-      needsMigrationPersist: retiredLegacyMemorySwitch || shouldPersistSettingsMigrations(rawValue),
+      needsMigrationPersist:
+        memorySwitchDisabledByPolicy || shouldPersistSettingsMigrations(rawValue),
     };
   } catch (err) {
     if (
