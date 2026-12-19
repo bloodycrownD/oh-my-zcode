@@ -211,7 +211,7 @@ export async function grepHistory(
   const offset = param.offset ?? 0;
   const search = await prepareSearch("grep", path, loader, options);
   if (!search.ok) return search.output;
-  const { loadMessages, budget, resolved } = search;
+  const { loadMessages, budget, prepared, resolved } = search;
   if (resolved.node.kind === "file") {
     return historyFailureOutput("grep", "failed", `Path is not a directory: ${resolved.path}`);
   }
