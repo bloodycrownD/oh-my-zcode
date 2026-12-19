@@ -22,7 +22,6 @@
     "test:context-compression": "tsx --test test/contextCompressionAdapter.test.ts"
   },
   "dependencies": {
-    "@larksuiteoapi/node-sdk": "1.64.0",
     "@zcode/provider": "workspace:*",
     "@zcode/provider-node": "workspace:*",
     "@zcode/rpc": "workspace:*",

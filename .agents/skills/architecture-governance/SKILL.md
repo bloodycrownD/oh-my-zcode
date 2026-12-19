@@ -16,7 +16,7 @@ Use this skill before editing code in the ZCode repository. It is a design guide
    - **One owner:** name the single component that owns each piece of mutable state. Other layers read through its contract and send commands; they do not keep a second accepted queue, cache, or derived truth.
    - **One path:** reuse an existing command, service, hook, adapter, or contract when it already expresses the behavior. Do not create a parallel helper for the same responsibility.
    - **Explicit boundaries:** choose the layer for every new file and the public contract for every cross-module edge. Use the module's declared `layers` and `layerOrder`; a file may import only its own layer or lower ones through their public surface. `domain` is pure (no IO, no `await` on the world), `app` decides side effects through ports, `adapters` executes them, `ui` depends only on this module's `contract.ts`. Quick test: needs `await`? not domain. Knows it is sqlite / MessagePort / a timer? adapters.
-   - **Explicit time:** for asynchronous or remote behavior, write the event order, owner/lease, idempotency key, stale-result rule, replay/resume boundary, and desktop versus mobile delivery kind before implementation.
+   - **Explicit time:** for asynchronous or remote behavior, write the event order, owner/lease, idempotency key, stale-result rule, replay/resume boundary, and desktop versus Web delivery kind before implementation.
    - **Bounded context:** prefer the generated reading package over copying whole implementations into the prompt. Read more only when a contract or test proves it is necessary.
 5. If the change crosses modules or changes state ownership, include the decision in the spec and add or update the module contract before implementation.
 
@@ -32,7 +32,7 @@ For remote or streaming changes, make the delivery boundary explicit:
 ```text
 desktop: continuous ── direct live stream ──┐
                                            ├─ same owner and sequence
-mobile: replayable ─ snapshot + gap repair ┘
+web: replayable ─ snapshot + gap repair ┘
 ```
 
 ## During and after editing

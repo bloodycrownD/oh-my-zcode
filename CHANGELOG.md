@@ -1,3 +1,13 @@
+## [Unreleased]
+
+### 新增
+
+- **右侧文件预览自动刷新**：文本/源码、图片、PDF、Office 预览监听所在目录的文件变更事件，文件被外部修改后自动重读并更新；同一来源重新加载时保留当前内容与滚动位置，无需关闭后重新打开。
+
+### 移除
+
+- **移除移动端远程控制（Bot Channel）整套功能**：删除侧栏「移动端远程控制」入口、微信/飞书/Lark/Telegram 机器人配置弹层与后台服务、`/api/bots/*` Webhook 路由、桌面 main/host 的 Bot 远端 workspace 桥接、自动化与协议中的 `botDeliveryTarget` 透传、相关 i18n 文案，以及 `@larksuiteoapi/node-sdk`、`qrcode` 依赖。
+
 ## [1.0.2-beta](https://github.com/bloodycrownD/oh-my-zcode/compare/v1.0.1-beta...v1.0.2-beta) (2026-12-19)
 
 ### 修复
@@ -48,7 +58,6 @@
 - 自动化：恢复上游压缩测试并移植为本仓库可运行脚本，连同压缩、History 检索等新增用例全部登记进 `test:v4-perf`。
 - 桌面真机：设置页分区渲染、改值落盘、非法值拦截；隔离实例与真实数据实例上 `/compact` 后占用立刻下降、分隔行刷新后仍在、压缩后可继续对话；长任务会话上 `/compact` 把 39 万 token 的占用降下来；History 在真实库上的索引检索、默认工作区范围。
 - 未覆盖：占用触发的自动压缩、闲置触发、“提示过长”恢复在真机未触发，只有自动化用例；用量面板不显示本次请求是否压缩或截断。
-
 
 ## [1.0.46](https://github.com/bloodycrownD/oh-my-zcode/compare/v1.0.45...v1.0.46) (2026-12-19)
 

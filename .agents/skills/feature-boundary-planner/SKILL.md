@@ -61,7 +61,7 @@ Use [impact-brief-template.md](references/impact-brief-template.md) for the rele
 ## Boundaries
 
 - Preserve `workspaceIdentity?.trim() || workspacePath` for isolation and `workspacePath` for execution/display.
-- Keep desktop `desktop-continuous` delivery separate from mobile `web-remote-replayable` recovery.
+- Keep desktop `desktop-continuous` delivery separate from Web `web-remote-replayable` recovery.
 - Trace accepted commands to their authoritative owner; do not turn a client draft or optimistic overlay into another accepted queue.
 - Treat runtime state, snapshots, indexes, settings and caches as distinct until their synchronization is proven.
 - Do not infer current functionality from a directory left behind by build artifacts, an old document, or a historical branch.
