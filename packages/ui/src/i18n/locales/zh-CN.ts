@@ -3585,6 +3585,32 @@ const zhCN: Record<string, string> = {
   "settings.skills.diagnostics.code.skill_too_large": "SKILL.md 体积过大已截断",
   "settings.skills.diagnostics.code.skill_not_found": "技能未找到",
   "settings.subagents.title": "子智能体",
+  "settings.contextCompression.title": "上下文压缩",
+  "settings.contextCompression.enabled": "启用上下文压缩",
+  "settings.contextCompression.enabledDescription":
+    "占用过高时自动截短较早的工具输入与输出，必要时截掉最早的回合。全程不调用模型做摘要；被截短的内容可用 History 工具找回。",
+  "settings.contextCompression.compressThreshold": "压缩阈值",
+  "settings.contextCompression.compressThresholdDescription":
+    "超过后截短保护区之外的工具输入与输出。",
+  "settings.contextCompression.baselineThreshold": "初始阈值",
+  "settings.contextCompression.baselineThresholdDescription":
+    "压缩后仍超过则截掉最早的回合；系统提示词加工具定义超过它时，发消息会报错。",
+  "settings.contextCompression.protectedTurns": "保护区回合数",
+  "settings.contextCompression.protectedTurnsDescription": "最近这么多回合不裁不截。",
+  "settings.contextCompression.fieldCapChars": "单字段字符上限",
+  "settings.contextCompression.fieldCapCharsDescription":
+    "工具输入字段与工具结果超过该长度时截短。",
+  "settings.contextCompression.idleMinutes": "闲置触发分钟数",
+  "settings.contextCompression.idleMinutesDescription":
+    "会话闲置满该时长后截短工具内容；0 为关闭。",
+  "settings.contextCompression.unit.percent": "窗口百分比",
+  "settings.contextCompression.unit.tokens": "固定 token",
+  "settings.contextCompression.equivalentTokens": "按 200,000 窗口约等于 {tokens} 个 token。",
+  "settings.contextCompression.appliesToNewSessions":
+    "修改后对之后新建的会话生效，运行中的会话不变。",
+  "settings.contextCompression.invalid":
+    "取值无效：百分比 5–95，token 数 10,000–10,000,000，且初始阈值必须小于压缩阈值。",
+  "settings.contextCompression.saveError": "保存上下文压缩设置失败",
   "settings.subagents.description": "管理 ZCode Agent 运行时消费的用户级子智能体 Markdown 文件。",
   "settings.subagents.workspaceScopeUnsupported": "暂不支持工作区级创建或编辑",
   "settings.subagents.searchPlaceholder": "搜索子智能体...",
@@ -4353,6 +4379,7 @@ const zhCN: Record<string, string> = {
   "chat.reasoning.durationSeconds": "持续了 {seconds} 秒",
   "chat.contextUsage": "上下文已用 {used} / 总量 {total}",
   "chat.contextUsage.title": "上下文容量",
+  "chat.contextUsage.thresholds": "压缩阈值 {compress} · 初始阈值 {baseline}",
   "chat.contextUsageDescription": "提示词、工具调用和回复都会共享上下文窗口。",
   "chat.contextUsage.cacheHitRate": "平均缓存命中率",
   "chat.contextUsage.breakdown": "上下文来源",

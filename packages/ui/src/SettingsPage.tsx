@@ -45,6 +45,7 @@ import {
 import { ModelProviderSection } from "@/settings/ModelProviderSection.js";
 import { UsageStatsSection } from "@/settings/UsageStatsSection.js";
 import { SubagentsSection } from "@/settings/SubagentsSection.js";
+import { ContextCompressionSection } from "@/settings/ContextCompressionSection.js";
 import { AutomationsSection } from "@/settings/AutomationsSection.js";
 
 import { PluginsSection } from "@/settings/PluginsSection.js";
@@ -1285,6 +1286,8 @@ export function SettingsPage({
                             workspacePath={activeWorkspacePath}
                             workspaceIdentity={activeWorkspaceIdentity}
                           />
+                        ) : activeSection === "contextCompression" ? (
+                          <ContextCompressionSection contextWindowTokens={null} />
                         ) : activeSection === "automations" ? (
                           <AutomationsSection
                             workspacePath={activeWorkspacePath}

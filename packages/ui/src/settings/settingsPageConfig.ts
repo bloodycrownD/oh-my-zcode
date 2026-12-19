@@ -17,6 +17,7 @@ import {
   WandSparkles,
   Keyboard,
   FileSearch,
+  Layers,
 } from "lucide-react";
 import { isSettingsSectionEnabled, type SettingsSectionId } from "@/lib/settingsNavigation.js";
 import type { Theme } from "@/useTheme.js";
@@ -76,6 +77,12 @@ const BASE_SETTINGS_SECTIONS: SettingsSectionDefinition[] = [
     id: "subagents",
     icon: Bot,
     titleId: "settings.subagents.title",
+    groupId: "agentCapabilities",
+  },
+  {
+    id: "contextCompression",
+    icon: Layers,
+    titleId: "settings.contextCompression.title",
     groupId: "agentCapabilities",
   },
   {

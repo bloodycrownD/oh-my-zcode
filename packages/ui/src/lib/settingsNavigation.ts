@@ -13,6 +13,7 @@ export type SettingsSectionId =
   | "plugins"
   | "usage"
   | "subagents"
+  | "contextCompression"
   | "commands"
   | "hooks"
   | "workspaceFileSearch"

@@ -8,6 +8,7 @@ export type {
   WorkspaceFileEntry,
   SystemInfo,
   AppSettings,
+  ContextCompressionConfig,
   ElectronReleaseChannel,
   IntegratedTerminalShellDialect,
   IntegratedTerminalShellOption,

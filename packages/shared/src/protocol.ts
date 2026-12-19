@@ -314,7 +314,7 @@ export interface AppSettings {
   /** 设置页中每个 Provider Family 当前唯一的结构化连接选择。 */
   providerFamilyConnectionSelections?: ProviderFamilyConnectionSelectionSettings;
   /** 历史字段：账号连接时代确认的 ZAI / BigModel provider family 运行域。 */
-providerFamilyDomain?: ProviderFamilyDomain;
+  providerFamilyDomain?: ProviderFamilyDomain;
   /** 最近一次设置或清空 providerFamilyDomain 的时间。 */
   providerFamilyDomainUpdatedAt?: number;
   /** 旧 oauth/provider 状态是否已经尝试迁移到 providerFamilyDomain。 */
@@ -355,3 +355,5 @@ providerFamilyDomain?: ProviderFamilyDomain;
   /** 设置页里的临时 endpoint override；正式/测试默认 base url 由 ZCODE_BASE_URL env 管理。 */
   zcodeEndpointOrigin?: string;
 }
+
+export type { ContextCompressionConfig } from "./validationAppSettings.js";

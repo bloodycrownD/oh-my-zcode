@@ -3831,6 +3831,33 @@ const enUS: Record<string, string> = {
   "settings.skills.diagnostics.code.skill_too_large": "SKILL.md too large; content truncated",
   "settings.skills.diagnostics.code.skill_not_found": "Skill not found",
   "settings.subagents.title": "Subagents",
+  "settings.contextCompression.title": "Context compression",
+  "settings.contextCompression.enabled": "Enable context compression",
+  "settings.contextCompression.enabledDescription":
+    "When usage runs high, older tool inputs and outputs are trimmed, and the earliest turns are dropped if still needed. No model summaries; trimmed content stays available through the History tool.",
+  "settings.contextCompression.compressThreshold": "Compress threshold",
+  "settings.contextCompression.compressThresholdDescription":
+    "Above this, tool inputs and outputs outside the protected turns are trimmed.",
+  "settings.contextCompression.baselineThreshold": "Baseline threshold",
+  "settings.contextCompression.baselineThresholdDescription":
+    "If still above after trimming, the earliest turns are dropped; if the system prompt plus tool definitions exceed it, sending a message fails.",
+  "settings.contextCompression.protectedTurns": "Protected turns",
+  "settings.contextCompression.protectedTurnsDescription":
+    "The most recent turns are never trimmed or dropped.",
+  "settings.contextCompression.fieldCapChars": "Per-field character cap",
+  "settings.contextCompression.fieldCapCharsDescription":
+    "Tool input fields and results longer than this are trimmed.",
+  "settings.contextCompression.idleMinutes": "Idle trigger (minutes)",
+  "settings.contextCompression.idleMinutesDescription":
+    "Trim tool content after the session has been idle this long; 0 disables.",
+  "settings.contextCompression.unit.percent": "% of window",
+  "settings.contextCompression.unit.tokens": "Fixed tokens",
+  "settings.contextCompression.equivalentTokens": "About {tokens} tokens with a 200,000 window.",
+  "settings.contextCompression.appliesToNewSessions":
+    "Applies to sessions created afterwards; running sessions are unchanged.",
+  "settings.contextCompression.invalid":
+    "Invalid value: percent 5–95, tokens 10,000–10,000,000, and the baseline threshold must be below the compress threshold.",
+  "settings.contextCompression.saveError": "Failed to save context compression settings",
   "settings.subagents.description":
     "Manage user-level subagent Markdown files consumed by ZCode Agent.",
   "settings.subagents.workspaceScopeUnsupported":
@@ -4654,6 +4681,7 @@ const enUS: Record<string, string> = {
   "chat.reasoning.durationSeconds": "{seconds} seconds",
   "chat.contextUsage": "Context usage {used} of {total}",
   "chat.contextUsage.title": "Context windows",
+  "chat.contextUsage.thresholds": "Compress at {compress} · baseline {baseline}",
   "chat.contextUsageDescription":
     "Prompt text, tool calls, and responses all share this context window.",
   "chat.contextUsage.cacheHitRate": "Average cache hit rate",

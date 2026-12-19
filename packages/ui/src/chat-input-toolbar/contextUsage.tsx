@@ -14,6 +14,8 @@ import { cn } from "@/components/lib/utils.js";
 import { Progress } from "@/components/ui/progress.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
+import { useSettings } from "@/hooks/useSettingService.js";
+import { contextCompressionToForm, thresholdToTokens } from "@/settings/contextCompressionForm.js";
 
 import { formatCompactTokenNumber } from "@/lib/tokenNumberFormat.js";
 
@@ -197,6 +199,7 @@ export function ChatContextUsage({
   compressionDisabled?: boolean;
 }) {
   const [contextOpen, setContextOpen] = useState(false);
+  const { settings } = useSettings();
   const contextUsageTriggerRef = useRef<HTMLElement | null>(null);
   const handleContextOpenChange = useCallback((open: boolean) => {
     setContextOpen(open);
@@ -224,6 +227,28 @@ export function ChatContextUsage({
       },
     );
   }, [intl, numberFormatter, renderableTaskUsage]);
+  // 阈值按当前会话模型的窗口（size）换算；没有窗口读数时不显示。
+  const thresholdsLabel = useMemo(() => {
+    if (!renderableTaskUsage || settings?.contextCompression?.enabled === false) return null;
+    const form = contextCompressionToForm(settings?.contextCompression);
+    return intl.formatMessage(
+      { id: "chat.contextUsage.thresholds" },
+      {
+        baseline: numberFormatter.format(
+          thresholdToTokens(
+            { value: Number(form.baselineThreshold.value), unit: form.baselineThreshold.unit },
+            renderableTaskUsage.size,
+          ),
+        ),
+        compress: numberFormatter.format(
+          thresholdToTokens(
+            { value: Number(form.compressThreshold.value), unit: form.compressThreshold.unit },
+            renderableTaskUsage.size,
+          ),
+        ),
+      },
+    );
+  }, [intl, numberFormatter, renderableTaskUsage, settings?.contextCompression]);
   const cacheHitRateLabel = useMemo(() => {
     return formatContextCacheHitRateLabel(renderableTaskUsage?.cache?.hitRate, locale, {
       showBelowThreshold: import.meta.env.DEV,
@@ -339,6 +364,9 @@ export function ChatContextUsage({
                 segments={progressSegments}
                 value={usagePercent * PERCENT_MAX}
               />
+              {thresholdsLabel ? (
+                <div className="font-mono text-ui-sm text-foreground-subtle">{thresholdsLabel}</div>
+              ) : null}
             </div>
           ) : null}
           {renderableTaskUsage && (breakdownSegments.length > 0 || cacheHitRateLabel) ? (
