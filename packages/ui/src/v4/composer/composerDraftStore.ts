@@ -114,6 +114,9 @@ function readDraft(value: unknown): V4ComposerDraft | null {
     ["files", "skills", "commands", "subagents", "whiteboards", "sessions", "plugins"].includes(
       String(mention.category),
     );
+  // 正文为空且没有待发内容的不算草稿。空输入框只剩当时显示的模型与模式，而草稿一旦存在就被视为
+  // “已初始化”，默认会话模型不会再套用，这个工作区的新任务会一直停在早先留在输入框里的模型上。
+  if (!value.text.trim() && typeof value.editorStateJson !== "string" && !hasMention) return null;
   return {
     text: value.text,
     ...(typeof value.editorStateJson === "string"
