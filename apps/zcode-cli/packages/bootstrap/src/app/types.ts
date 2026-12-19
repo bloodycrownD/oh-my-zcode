@@ -258,7 +258,7 @@ export interface SteerTurnOptions {
   inputId?: string;
   queryId?: QueryId;
   expectedTurnId?: TurnId;
-  commandKind?: "sendText" | "sendGoalCommand";
+  commandKind?: "sendText" | "sendGoalCommand" | "compact";
   /** 投递语义：queue=消费时切新轮；guide=内联当前轮。缺省 queue。 */
   delivery?: "guide" | "queue";
   intent?: TurnInputIntentMetadata;
@@ -278,7 +278,7 @@ export type SendInputOptions = SubmitPromptOptions & {
   queueDelivery?: "guide" | "queue";
   requireIdle?: boolean;
   expectedTurnId?: TurnId;
-  commandKind?: "sendText" | "sendGoalCommand";
+  commandKind?: "sendText" | "sendGoalCommand" | "compact";
 };
 
 export interface UserPromptInput {

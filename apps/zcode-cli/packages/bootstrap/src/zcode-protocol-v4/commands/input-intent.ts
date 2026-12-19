@@ -5,7 +5,7 @@ import type { SubmissionMode } from "@zcode/shared/zcode-protocol-v4";
 import { commandAdmissionOf } from "./executor.js";
 
 interface CanonicalCommandIntent {
-  kind: "sendText" | "sendGoalCommand";
+  kind: "sendText" | "sendGoalCommand" | "compact";
   text: string;
   modelSelection?: ModelSelection;
   /** 显式携带（非继承快照）的 modelSelection 才允许 runtime 写回会话选择。 */
@@ -44,7 +44,12 @@ export function inputIntentMetadata(
     sourceCommandId: envelope.commandId,
     queueItemId: admission.queueItemId,
     clientId: envelope.clientId || "cli",
-    kind: envelope.type === "sendGoalCommand" ? "sendGoalCommand" : "sendText",
+    kind:
+      envelope.type === "compact"
+        ? "compact"
+        : envelope.type === "sendGoalCommand"
+          ? "sendGoalCommand"
+          : "sendText",
     // live intent 过去只带 kind/来源，projection 只能回退可见 command 文案；
     // goal 的 displayText（如 `/GoAl replace X`）不是 runtime 已解析的 canonical objective。
     text: options.text,

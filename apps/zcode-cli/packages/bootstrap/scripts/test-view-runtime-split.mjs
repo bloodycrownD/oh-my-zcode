@@ -247,6 +247,7 @@ test("A3: rowSetSignature 抓得住同长度的整体替换（首行 / 末行变
 // ── B: 命令分档（IS3 的唯一分类实现）────────────────────────────────────────
 
 const EXPECTED_TRIGGERS = [
+  "compact",
   "createSelectionSideSession",
   "editUserQuery",
   "forkAssistant",
@@ -367,7 +368,13 @@ function gatewayFixture({
           getSessionUsageSeed: async () => {
             if (runtimeActive !== true) return null;
             calls.usageSeeds += 1;
-            return { contextWindow: { usedTokens: 1234, maxTokens: 200_000 } };
+            return {
+              contextWindow: {
+                usedTokens: 1234,
+                maxTokens: 200_000,
+                autoCompactThresholdTokens: null,
+              },
+            };
           },
         }
       : {}),
@@ -1228,6 +1235,7 @@ test("J3: 没有 provider / 旧快照缺键时一律按 live（schema 默认是�
   // 旧发送端没有这个键：解析后必须等价于加入它之前的行为。
   const parsed = sessionActionAvailabilitySchema.parse({
     fork: { allowed: true },
+    compact: { allowed: true },
     switchModelConfig: { allowed: true },
     setFollowupMode: { allowed: true },
     queueEdit: { allowed: true },

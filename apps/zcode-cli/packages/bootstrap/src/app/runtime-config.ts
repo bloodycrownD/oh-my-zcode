@@ -195,6 +195,13 @@ export function resolveAppRuntimeConfig(input: {
       use: options.runtimeConfig?.memory?.use ?? configResult.config.memory.use,
       workspaceIdentity: workspaceIdentity?.trim() || undefined,
     },
+    // 压缩策略：调用方显式传入 compact 时保留其阈值配置；总开关缺省取 features.compact
+    // （未配置的阈值仍由 core 默认策略提供）。
+    compact: {
+      ...options.runtimeConfig?.compact,
+      enabled:
+        options.runtimeConfig?.compact?.enabled ?? configResult.config.features.compact ?? true,
+    },
   };
   return {
     configuredMcpServers,

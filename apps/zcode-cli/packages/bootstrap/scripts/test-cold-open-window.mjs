@@ -1056,7 +1056,11 @@ function realRuntimeHost({ context, gatewayRef, counters }) {
       // 生产从 runtime 的 context usage 派生（view-only 期刻意不给）。形状与
       // `sessionUsageSeedFromRuntimeContextUsage` 一致：`{contextWindow:{usedTokens,maxTokens}}`。
       return {
-        contextWindow: { usedTokens: 1_234, maxTokens: MODEL_PROPERTIES.contextWindow },
+        contextWindow: {
+          usedTokens: 1_234,
+          maxTokens: MODEL_PROPERTIES.contextWindow,
+          autoCompactThresholdTokens: null,
+        },
         cumulative: { inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0 },
       };
     },

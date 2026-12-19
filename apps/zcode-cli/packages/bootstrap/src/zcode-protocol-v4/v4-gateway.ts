@@ -675,6 +675,7 @@ const ACTIVATION_TRIGGER_COMMANDS: ReadonlySet<CommandEnvelope["type"]> = new Se
 >([
   "sendText",
   "sendGoalCommand",
+  "compact",
   "resumeGoal",
   "editUserQuery",
   "retryTurn",

@@ -115,6 +115,7 @@ export const COMMAND_CONCURRENCY = {
   [zcodeProtocolMethods.sessionStop]: "mutating", // 旁路执行；登记只为完整性
   [zcodeProtocolMethods.sessionCancelBackgroundTask]: "mutating",
   [zcodeProtocolMethods.sessionFork]: "mutating",
+  [zcodeProtocolMethods.sessionCompact]: "mutating",
   [zcodeProtocolMethods.sessionGoal]: "mutating",
   [zcodeProtocolMethods.sessionSetModel]: "mutating",
   [zcodeProtocolMethods.sessionSetThoughtLevel]: "mutating",
