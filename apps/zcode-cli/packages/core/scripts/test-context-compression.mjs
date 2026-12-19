@@ -1,0 +1,538 @@
+#!/usr/bin/env node
+/**
+ * 程序化上下文压缩回归（取代上游「清空旧工具结果」的微压缩语义）。
+ *
+ * 覆盖：
+ *   - 第一级：占用/闲置/手动三种触发；截断到字符上限并留占位；覆盖工具调用输入；
+ *     最近若干回合不动；媒体与报错结果不动；不改动输入条目。
+ *   - 第二级：只在请求侧从最早的回合整回合移除；工具调用与结果同进同退；
+ *     上下文前缀与保护区不动；两条提示的位置与无 History 文案。
+ *   - 策略：两种单位换算、越界回落、初始阈值不小于压缩阈值时一起回落、闲置 0 关闭。
+ *   - 固定开销超限报错。
+ */
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+const { MicrocompactStrategy, MicrocompactTrigger } = await import("@zcode/contracts");
+const { maybeLocalMicrocompactMessages } = await import("../src/compact/microcompact.js");
+const { truncateToolCallInput } = await import("../src/compact/microcompact.js");
+const {
+  buildContextCompressionNoticeEntries,
+  dropOldestTurnsForRequest,
+  estimateEntryTokenCounts,
+  findTurnStartIndexes,
+  insertTruncatedNotice,
+} = await import("../src/compact/drop-oldest-turns.js");
+const { resolveContextCompression } = await import("../src/compact/context-compression-policy.js");
+const { maybeLocalMicrocompactRuntimeEntries } = await import("../src/runtime/helpers/compact.js");
+const {
+  createRuntimeAssistantEntry,
+  createRuntimeToolResultEntry,
+  createRuntimeUserEntry,
+  realUserRuntimeMetadata,
+  systemReminderAttachmentEntry,
+} = await import("../src/agent/message-history.js");
+const { applyRequestSideContextCompression } =
+  await import("../src/runtime/methods/context-compression.js");
+
+const CAP = 200;
+const BIG = "x".repeat(5_000);
+
+function user(text) {
+  return { role: "user", content: text };
+}
+
+function toolTurn(id, resultText, input = {}) {
+  return [
+    { role: "assistant", content: "", toolCalls: [{ id, name: "Read", input }] },
+    { role: "tool", content: resultText, toolCallId: id, toolName: "Read" },
+  ];
+}
+
+function fiveTurnHistory() {
+  return [
+    user("第一回合"),
+    ...toolTurn("t1", BIG, { file_path: "a.ts", content: BIG }),
+    user("第二回合"),
+    ...toolTurn("t2", BIG),
+    user("第三回合"),
+    ...toolTurn("t3", BIG),
+    user("第四回合"),
+    ...toolTurn("t4", BIG),
+    user("第五回合"),
+    ...toolTurn("t5", BIG),
+  ];
+}
+
+const PRESSURE = { enabled: true, thresholdTokens: 500, fieldCapChars: CAP, minTokenSavings: 1 };
+
+// ┈┈ 第一级 ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+test("T-C1 低于压缩阈值时不触发，内容原样返回", () => {
+  const result = maybeLocalMicrocompactMessages({
+    config: { ...PRESSURE, thresholdTokens: 1_000_000 },
+    messages: fiveTurnHistory(),
+  });
+  assert.equal(result.decision.reason, "not_triggered");
+  assert.equal(result.decision.trigger, undefined);
+  assert.deepEqual(result.messages, fiveTurnHistory());
+  assert.equal(result.payload, undefined);
+});
+
+test("T-C2 超过压缩阈值：保护区之外的工具结果与输入被截断到上限，id/名称/报错标记不变", () => {
+  const result = maybeLocalMicrocompactMessages({
+    config: { ...PRESSURE, protectedTurns: 1 },
+    messages: fiveTurnHistory(),
+  });
+  assert.equal(result.decision.reason, "applied");
+  assert.equal(result.decision.trigger, MicrocompactTrigger.TokenPressure);
+  assert.equal(result.payload.strategy, MicrocompactStrategy.LocalToolIoTruncate);
+
+  const t1Call = result.messages[1].toolCalls[0];
+  assert.equal(t1Call.id, "t1");
+  assert.equal(t1Call.name, "Read");
+  assert.equal(t1Call.input.file_path, "a.ts");
+  assert.ok(t1Call.input.content.length < CAP + 200, "输入字段被截断");
+  assert.ok(t1Call.input.content.includes("已截断"));
+  assert.doesNotThrow(() => JSON.parse(JSON.stringify(t1Call.input)), "输入仍是合法 JSON");
+
+  const t1Result = result.messages[2];
+  assert.equal(t1Result.toolCallId, "t1");
+  assert.equal(t1Result.toolName, "Read");
+  assert.ok(t1Result.content.length < CAP + 200, "结果被截断");
+  assert.ok(t1Result.content.startsWith("x".repeat(CAP)), "保留开头到上限");
+  assert.ok(t1Result.content.includes("History"), "有 History 时占位指向 History");
+  assert.ok(result.payload.truncatedToolCallIds.includes("t1"));
+});
+
+test("T-C3 保护区内的工具调用与结果完全不动", () => {
+  const history = fiveTurnHistory();
+  const result = maybeLocalMicrocompactMessages({
+    config: { ...PRESSURE, protectedTurns: 3 },
+    messages: history,
+  });
+  const t3 = result.messages.findIndex((message) => message.toolCallId === "t3");
+  const t4 = result.messages.findIndex((message) => message.toolCallId === "t4");
+  const t5 = result.messages.findIndex((message) => message.toolCallId === "t5");
+  assert.equal(result.messages[t3].content, BIG);
+  assert.equal(result.messages[t4].content, BIG);
+  assert.equal(result.messages[t5].content, BIG);
+  assert.ok(result.messages[2].content.length < BIG.length, "第三回合之前的被截断");
+  assert.equal(result.payload.clearedToolCallIds.includes("t3"), false);
+});
+
+test("工具调用输入里的嵌套字符串也会被截断，非字符串字段不变", () => {
+  const input = {
+    content: BIG,
+    edits: [{ old_string: BIG, new_string: "ok" }],
+    count: 7,
+    flag: true,
+    nested: { deep: { list: [BIG] } },
+  };
+  const output = truncateToolCallInput(input, CAP, "[已截断：原长 {length} 字符]");
+  assert.equal(output.count, 7);
+  assert.equal(output.flag, true);
+  assert.equal(output.edits[0].new_string, "ok");
+  assert.ok(output.edits[0].old_string.length < CAP + 100);
+  assert.ok(output.nested.deep.list[0].length < CAP + 100);
+  assert.equal(input.content, BIG, "不改动原对象");
+});
+
+test("闲置满时长时触发；闲置时长为 0 时关闭", () => {
+  const now = Date.parse("2026-12-19T12:00:00Z");
+  const idle = maybeLocalMicrocompactMessages({
+    config: { enabled: true, idleThresholdMinutes: 60, fieldCapChars: CAP, minTokenSavings: 1 },
+    lastAssistantCompletedAtMs: now - 61 * 60_000,
+    messages: fiveTurnHistory(),
+    nowMs: now,
+  });
+  assert.equal(idle.decision.trigger, MicrocompactTrigger.TimeBased);
+  assert.equal(idle.decision.reason, "applied");
+
+  const off = maybeLocalMicrocompactMessages({
+    config: { enabled: true, idleThresholdMinutes: 0, fieldCapChars: CAP, minTokenSavings: 1 },
+    lastAssistantCompletedAtMs: now - 600 * 60_000,
+    messages: fiveTurnHistory(),
+    nowMs: now,
+  });
+  assert.equal(off.decision.reason, "not_triggered");
+});
+
+test("手动触发不看阈值；第一级对已截断内容幂等", () => {
+  const first = maybeLocalMicrocompactMessages({
+    config: { enabled: true, force: true, fieldCapChars: CAP, minTokenSavings: 1 },
+    messages: fiveTurnHistory(),
+  });
+  assert.equal(first.decision.trigger, MicrocompactTrigger.Manual);
+  assert.equal(first.decision.reason, "applied");
+  const again = maybeLocalMicrocompactMessages({
+    config: { enabled: true, force: true, fieldCapChars: CAP, minTokenSavings: 1 },
+    messages: first.messages,
+  });
+  assert.equal(again.decision.reason, "nothing_to_truncate");
+  assert.deepEqual(again.messages, first.messages);
+});
+
+test("媒体结果与报错结果默认不动", () => {
+  const image = [
+    { type: "text", text: BIG },
+    { type: "image", source: { base64: "abc" } },
+  ];
+  const result = maybeLocalMicrocompactMessages({
+    config: { enabled: true, force: true, fieldCapChars: CAP, minTokenSavings: 1 },
+    messages: [
+      user("看图"),
+      { role: "assistant", content: "", toolCalls: [{ id: "img", name: "Read", input: {} }] },
+      { role: "tool", content: image, toolCallId: "img", toolName: "Read" },
+      { role: "assistant", content: "", toolCalls: [{ id: "err", name: "Bash", input: {} }] },
+      { role: "tool", content: BIG, toolCallId: "err", toolName: "Bash", isError: true },
+      user("继续"),
+    ],
+  });
+  assert.equal(result.decision.reason, "nothing_to_truncate");
+  assert.deepEqual(result.messages[2].content, image);
+  assert.equal(result.messages[4].content, BIG);
+});
+
+test("没有 History 时占位不提 History", () => {
+  const result = maybeLocalMicrocompactMessages({
+    config: {
+      enabled: true,
+      force: true,
+      fieldCapChars: CAP,
+      minTokenSavings: 1,
+      resultTruncateNotice: "\n[已截断：原长 {length} 字符]",
+    },
+    messages: fiveTurnHistory(),
+  });
+  assert.equal(result.decision.reason, "applied");
+  assert.equal(result.messages[2].content.includes("History"), false);
+});
+
+test("节省不足最小值时不采用截断，内容回到原样", () => {
+  const result = maybeLocalMicrocompactMessages({
+    config: { enabled: true, force: true, fieldCapChars: 4_900, minTokenSavings: 1_000 },
+    messages: fiveTurnHistory(),
+  });
+  assert.equal(result.decision.reason, "below_min_savings");
+  assert.deepEqual(result.messages, fiveTurnHistory());
+});
+
+test("T-C8 运行时条目级：输入条目不被修改，附件元数据保留，工具调用输入写回", () => {
+  const entries = [
+    createRuntimeUserEntry("第一回合", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry("", [{ id: "t1", name: "Write", input: { content: BIG } }]),
+    createRuntimeToolResultEntry("t1", "Write", "ok", false),
+    systemReminderAttachmentEntry("todo_reminder", "提醒"),
+    createRuntimeUserEntry("第二回合", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry("", [{ id: "t2", name: "Read", input: {} }]),
+    createRuntimeToolResultEntry("t2", "Read", BIG, false),
+  ];
+  const snapshot = JSON.stringify(entries);
+  const result = maybeLocalMicrocompactRuntimeEntries({
+    config: {
+      enabled: true,
+      force: true,
+      fieldCapChars: CAP,
+      minTokenSavings: 1,
+      protectedTurns: 1,
+    },
+    entries,
+  });
+  assert.equal(result.decision.reason, "applied");
+  assert.equal(JSON.stringify(entries), snapshot, "输入条目未被修改");
+  assert.ok(result.entries[1].message.toolCalls[0].input.content.length < CAP + 100);
+  assert.equal(result.entries[2].message.content, "ok");
+  assert.equal(result.entries[3].metadata.source, "todo_reminder");
+  assert.equal(result.entries[6].message.content, BIG, "最近一个回合不动");
+  assert.equal(result.payload.truncatedToolCallIds.join(","), "t1");
+});
+
+// ┈┈ 第二级 ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+function runtimeTurns(count) {
+  const entries = [
+    { kind: "attachment", content: "系统前缀", metadata: { source: "context_prefix" } },
+  ];
+  for (let index = 1; index <= count; index += 1) {
+    entries.push(
+      createRuntimeUserEntry(`第 ${index} 回合 ${"u".repeat(2_000)}`, realUserRuntimeMetadata()),
+    );
+    entries.push(
+      createRuntimeAssistantEntry("", [{ id: `c${index}`, name: "Read", input: { p: index } }]),
+    );
+    entries.push(createRuntimeToolResultEntry(`c${index}`, "Read", "r".repeat(4_000), false));
+  }
+  return entries;
+}
+
+test("T-C4/T-C9 超过初始阈值：从最早的回合整回合移除，直到不超；调用与结果同进同退", () => {
+  const entries = runtimeTurns(8);
+  const snapshot = JSON.stringify(entries);
+  const full = dropOldestTurnsForRequest({ entries, baselineTokens: 1, protectedTurns: 3 });
+  assert.equal(full.droppedTurnCount, 5, "8 个回合里保护区外 5 个全部移除");
+  assert.equal(full.entries.length, 1 + 3 * 3, "前缀 + 3 个回合");
+  const ids = full.entries.flatMap(
+    (entry) => entry.message?.toolCalls?.map((call) => call.id) ?? [],
+  );
+  assert.deepEqual(ids, ["c6", "c7", "c8"]);
+  const toolIds = full.entries.flatMap((entry) =>
+    entry.message?.role === "tool" ? [entry.message.toolCallId] : [],
+  );
+  assert.deepEqual(toolIds, ["c6", "c7", "c8"]);
+  assert.equal(JSON.stringify(entries), snapshot, "输入不被修改");
+  assert.equal(full.entries[0].content, "系统前缀", "上下文前缀保留");
+
+  const tokenCounts = estimateEntryTokenCounts(entries);
+  const perTurn = tokenCounts[1] + tokenCounts[2] + tokenCounts[3];
+  const total = tokenCounts.reduce((sum, count) => sum + count, 0);
+  const baseline = total - perTurn * 2 - 10;
+  const partial = dropOldestTurnsForRequest({
+    entries,
+    baselineTokens: baseline,
+    protectedTurns: 3,
+  });
+  assert.equal(partial.droppedTurnCount, 3);
+  assert.ok(partial.postTokenCount <= baseline);
+  assert.equal(partial.entries[1].message.content.startsWith("第 4 回合"), true);
+});
+
+test("T-C5 回合数不足保护区时不移除；低于初始阈值时不移除", () => {
+  const few = runtimeTurns(2);
+  assert.equal(
+    dropOldestTurnsForRequest({ entries: few, baselineTokens: 1, protectedTurns: 3 })
+      .droppedTurnCount,
+    0,
+  );
+  assert.equal(
+    dropOldestTurnsForRequest({
+      entries: few,
+      baselineTokens: 1,
+      protectedTurns: 3,
+      dropAllRemovable: true,
+    }).droppedTurnCount,
+    0,
+  );
+  assert.equal(
+    dropOldestTurnsForRequest({
+      entries: runtimeTurns(8),
+      baselineTokens: 1_000_000,
+      protectedTurns: 3,
+    }).droppedTurnCount,
+    0,
+  );
+  assert.equal(
+    dropOldestTurnsForRequest({
+      entries: runtimeTurns(4),
+      baselineTokens: 1_000_000,
+      protectedTurns: 3,
+      dropAllRemovable: true,
+    }).droppedTurnCount,
+    1,
+  );
+});
+
+test("回合起点只认真实用户消息，系统提醒不算回合", () => {
+  const entries = [
+    createRuntimeUserEntry("第一回合", realUserRuntimeMetadata()),
+    systemReminderAttachmentEntry("todo_reminder", "提醒"),
+    createRuntimeUserEntry("合成的提醒", { source: "todo_reminder" }),
+    createRuntimeUserEntry("第二回合", realUserRuntimeMetadata()),
+  ];
+  assert.deepEqual(findTurnStartIndexes(entries), [0, 3]);
+});
+
+test("T-C6/T-C7 两条提示：有/无 History 文案；截断提示放在剩余对话最前面", () => {
+  const withHistory = buildContextCompressionNoticeEntries({
+    compressed: true,
+    truncated: true,
+    hasHistoryTool: true,
+  });
+  assert.equal(
+    withHistory.compressedNotice.content,
+    "【消息被压缩，需要调用 History 工具恢复记忆】",
+  );
+  assert.equal(withHistory.truncatedNotice.content, "【消息被截断，更多消息请调用 History 恢复】");
+  const without = buildContextCompressionNoticeEntries({
+    compressed: true,
+    truncated: true,
+    hasHistoryTool: false,
+  });
+  assert.equal(without.compressedNotice.content, "【消息被压缩】");
+  assert.equal(without.truncatedNotice.content, "【消息被截断，更早的消息不在上下文中】");
+  assert.equal(without.compressedNotice.content.includes("History"), false);
+  assert.deepEqual(
+    buildContextCompressionNoticeEntries({
+      compressed: false,
+      truncated: false,
+      hasHistoryTool: true,
+    }),
+    {},
+  );
+
+  const entries = runtimeTurns(2);
+  const inserted = insertTruncatedNotice(entries, withHistory.truncatedNotice);
+  assert.equal(inserted[0].content, "系统前缀");
+  assert.equal(inserted[1].content, withHistory.truncatedNotice.content);
+  assert.equal(inserted[2].message.content.startsWith("第 1 回合"), true);
+});
+
+// ┈┈ 策略 ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+test("T-C10 默认策略按窗口换算；窗口未知按 200,000", () => {
+  const known = resolveContextCompression(undefined, 100_000);
+  assert.equal(known.compressTokens, 65_000);
+  assert.equal(known.baselineTokens, 30_000);
+  assert.equal(known.policy.protectedTurns, 3);
+  assert.equal(known.policy.fieldCapChars, 1500);
+  assert.equal(known.policy.idleMinutes, 60);
+  assert.equal(known.policy.enabled, true);
+  assert.deepEqual(known.issues, []);
+
+  const unknown = resolveContextCompression(undefined, undefined);
+  assert.equal(unknown.compressTokens, 130_000);
+  assert.equal(unknown.baselineTokens, 60_000);
+});
+
+test("T-C10 两种单位可以混用，统一换算成 token 比较", () => {
+  const mixed = resolveContextCompression(
+    {
+      compressThreshold: { value: 80_000, unit: "tokens" },
+      baselineThreshold: { value: 50, unit: "percent" },
+    },
+    100_000,
+  );
+  assert.equal(mixed.compressTokens, 80_000);
+  assert.equal(mixed.baselineTokens, 50_000);
+  assert.deepEqual(mixed.issues, []);
+});
+
+test("T-C10 越界或残缺的值回落默认并给出原因", () => {
+  const result = resolveContextCompression(
+    {
+      compressThreshold: { value: 99, unit: "percent" },
+      baselineThreshold: { value: 30 },
+      protectedTurns: 0,
+      fieldCapChars: 10,
+      idleMinutes: 5_000,
+    },
+    100_000,
+  );
+  assert.deepEqual(result.policy, resolveContextCompression(undefined, 100_000).policy);
+  assert.equal(result.issues.length, 5);
+});
+
+test("T-C10 换算后初始阈值不小于压缩阈值时两个阈值一起回落", () => {
+  const result = resolveContextCompression(
+    {
+      compressThreshold: { value: 20, unit: "percent" },
+      baselineThreshold: { value: 50, unit: "percent" },
+    },
+    100_000,
+  );
+  assert.equal(result.compressTokens, 65_000);
+  assert.equal(result.baselineTokens, 30_000);
+  assert.equal(result.issues.length, 1);
+  assert.equal(result.policy.protectedTurns, 3, "其余字段不受影响");
+});
+
+test("闲置分钟数设为 0 被保留；enabled=false 关闭整体", () => {
+  const result = resolveContextCompression({ idleMinutes: 0, enabled: false }, 100_000);
+  assert.equal(result.policy.idleMinutes, 0);
+  assert.equal(result.policy.enabled, false);
+  assert.deepEqual(result.issues, []);
+});
+
+// ┈┈ 请求侧入口 ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+function fakeRuntime(config, withHistory = true) {
+  const tools = withHistory ? [{ name: "History", description: "h", inputSchema: {} }] : [];
+  return {
+    config: { contextCompression: config },
+    logger: undefined,
+    tools,
+  };
+}
+
+function fakeState(contextWindow) {
+  return {
+    model: { properties: { contextWindow, supportsMidConversationSystem: false } },
+    turnTraceContext: { traceId: "t", turnId: "u" },
+  };
+}
+
+test("T-C17 第二级之后运行历史条数不变（只返回新的请求条目）", () => {
+  const runtime = fakeRuntime({ protectedTurns: 2 });
+  const state = fakeState(20_000);
+  const entries = runtimeTurns(6);
+  const snapshot = JSON.stringify(entries);
+  const { entries: request, outcome } = applyRequestSideContextCompression(
+    runtime,
+    state,
+    entries,
+    runtime.tools,
+    false,
+  );
+  assert.equal(JSON.stringify(entries), snapshot);
+  assert.equal(entries.length, 19);
+  assert.equal(outcome.truncated, true);
+  assert.ok(request.length < entries.length + 2);
+  assert.equal(outcome.compressed, false);
+});
+
+test("T-C15 系统提示词加工具定义超过初始阈值时报错，不生成请求", () => {
+  const runtime = fakeRuntime({});
+  const bigTools = [
+    { name: "mcp_a", description: "d".repeat(100_000), inputSchema: {} },
+    { name: "mcp_b", description: "d".repeat(100_000), inputSchema: {} },
+  ];
+  assert.throws(
+    () =>
+      applyRequestSideContextCompression(
+        runtime,
+        fakeState(20_000),
+        runtimeTurns(2),
+        bigTools,
+        false,
+      ),
+    (error) => {
+      assert.equal(error.message, "初始阈值过小 或 MCP 工具配置过多");
+      assert.equal(error.context.providerCode, "context_compression_overhead_exceeded");
+      return true;
+    },
+  );
+});
+
+test("没有 History 的运行时（工作流 actor）使用不含 History 的提示", () => {
+  const runtime = fakeRuntime({ protectedTurns: 1 }, false);
+  const { entries: request } = applyRequestSideContextCompression(
+    runtime,
+    fakeState(20_000),
+    runtimeTurns(4),
+    [],
+    true,
+  );
+  const notices = request.filter(
+    (entry) => entry.kind === "attachment" && entry.metadata?.source === "context_compression",
+  );
+  assert.deepEqual(
+    notices.map((entry) => entry.content),
+    ["【消息被截断，更早的消息不在上下文中】", "【消息被压缩】"],
+  );
+});
+
+test("enabled=false 时请求侧不做任何处理", () => {
+  const runtime = fakeRuntime({ enabled: false });
+  const entries = runtimeTurns(4);
+  const { entries: request, outcome } = applyRequestSideContextCompression(
+    runtime,
+    fakeState(100_000),
+    entries,
+    [],
+    true,
+  );
+  assert.equal(request.length, entries.length);
+  assert.equal(outcome.truncated, false);
+  assert.equal(outcome.compressed, false);
+});

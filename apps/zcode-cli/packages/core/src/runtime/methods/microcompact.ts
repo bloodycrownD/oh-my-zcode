@@ -1,50 +1,60 @@
+import { CompactPhase, SessionEventType, traceContextToLogContext } from "../deps.js";
+import type { Model, SessionEvent, TraceContext } from "../deps.js";
 import {
-  CompactPhase,
-  SessionEventType,
-  buildDefaultMicrocompactThreshold,
-  getAutoCompactThreshold,
-  traceContextToLogContext,
-} from "../deps.js";
-import type {
-  AutoCompactPolicyConfig,
-  LocalMicrocompactPolicyConfig,
-  Model,
-  SessionEvent,
-  TraceContext,
-} from "../deps.js";
+  DEFAULT_MICROCOMPACT_RESULT_TRUNCATE_NOTICE_WITHOUT_HISTORY,
+  type LocalMicrocompactPolicyConfig,
+} from "../../compact/microcompact.js";
+import { resolveContextCompression } from "../../compact/context-compression-policy.js";
 import { maybeLocalMicrocompactRuntimeEntries, throwIfTurnAborted } from "../helpers/index.js";
 import type { AgentRuntimeInternal } from "../internal.js";
-import { resolveNormalRequestMaxOutputTokens } from "./model-token-limits.js";
 import type { TurnRequestState } from "./turn-loop-state.js";
 import {
   filterOutputTokenContinuationEntries,
   preserveCanonicalContextPrefix,
 } from "./turn-output-token-continuation.js";
 
+export interface MicrocompactRuntimeContext {
+  model: Model;
+  modelStepIndex: number;
+  phase: CompactPhase;
+  turnRequestState: TurnRequestState;
+  /** 不看阈值与闲置时间直接执行第一级（手动 /compact、提示过长恢复）。 */
+  force?: boolean;
+  forcedTrigger?: LocalMicrocompactPolicyConfig["forcedTrigger"];
+}
+
+/**
+ * 第一级程序化压缩的运行时入口：按策略配置触发，结果写回运行中的消息历史。
+ * 返回是否真的截断了内容，供请求侧决定是否追加「消息被压缩」提示。
+ */
 export async function microcompactIfNeeded(
   this: AgentRuntimeInternal,
   turnTraceContext: TraceContext,
   events: SessionEvent[],
   abortSignal: AbortSignal | undefined,
-  context: {
-    model: Model;
-    modelStepIndex: number;
-    phase: CompactPhase;
-    turnRequestState: TurnRequestState;
-  },
-): Promise<void> {
-  if (this.config.compact?.enabled === false) return;
+  context: MicrocompactRuntimeContext,
+): Promise<boolean> {
+  const compression = resolveContextCompression(
+    this.config.contextCompression,
+    context.model.properties.contextWindow,
+  );
+  if (this.config.compact?.enabled === false || !compression.policy.enabled) return false;
   throwIfTurnAborted(abortSignal);
 
-  const autoConfig: AutoCompactPolicyConfig = {
-    contextWindow: context.model.properties.contextWindow,
-    ...this.config.compact,
-    maxOutputTokens: resolveNormalRequestMaxOutputTokens({
-      modelMaxOutputTokens: context.model.optionSpecs.maxOutputTokens.max,
-    }),
-    modelContextBudgetStrategy: this.config.modelContextBudgetStrategy,
+  const hasHistoryTool = this.getTools(context.model).some((tool) => tool.name === "History");
+  const microcompactConfig: LocalMicrocompactPolicyConfig = {
+    enabled: true,
+    thresholdTokens: compression.compressTokens,
+    idleThresholdMinutes: compression.policy.idleMinutes,
+    protectedTurns: compression.policy.protectedTurns,
+    fieldCapChars: compression.policy.fieldCapChars,
+    force: context.force === true,
+    forcedTrigger: context.forcedTrigger,
+    // 工作流 actor 等没有 History 的运行时不能承诺「可用 History 恢复」。
+    resultTruncateNotice: hasHistoryTool
+      ? undefined
+      : DEFAULT_MICROCOMPACT_RESULT_TRUNCATE_NOTICE_WITHOUT_HISTORY,
   };
-  const microcompactConfig = resolveLocalMicrocompactConfig(autoConfig);
   const useMidConversationSystem =
     this.config.midConversationSystem?.mode === "force" ||
     context.model.properties.supportsMidConversationSystem;
@@ -67,7 +77,7 @@ export async function microcompactIfNeeded(
       thresholdTokens: result.decision.thresholdTokens,
       trigger: result.decision.trigger,
     });
-    return;
+    return false;
   }
 
   const recordableEntries = filterOutputTokenContinuationEntries(result.entries);
@@ -100,17 +110,5 @@ export async function microcompactIfNeeded(
     tokensSaved: payload.tokensSaved,
     trigger: payload.trigger,
   });
-}
-
-function resolveLocalMicrocompactConfig(
-  config: AutoCompactPolicyConfig,
-): LocalMicrocompactPolicyConfig {
-  const fullCompactThreshold = getAutoCompactThreshold(config);
-  return {
-    ...config.microcompact,
-    enabled: config.microcompact?.enabled === true,
-    thresholdTokens:
-      config.microcompact?.thresholdTokens ??
-      buildDefaultMicrocompactThreshold(fullCompactThreshold),
-  };
+  return true;
 }

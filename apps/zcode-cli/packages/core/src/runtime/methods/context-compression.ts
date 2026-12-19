@@ -1,0 +1,134 @@
+import { CoreErrorType, createCoreError, traceContextToLogContext } from "../deps.js";
+import type { ModelToolContract } from "../deps.js";
+import type { RuntimeMessageEntry } from "../../agent/message-history.js";
+import {
+  buildContextCompressionNoticeEntries,
+  dropOldestTurnsForRequest,
+  estimateEntryTokenCounts,
+  findTurnStartIndexes,
+  insertTruncatedNotice,
+} from "../../compact/drop-oldest-turns.js";
+import { resolveContextCompression } from "../../compact/context-compression-policy.js";
+import { ESTIMATED_TOKEN_CHAR_DIVISOR } from "@zcode/shared";
+import type { AgentRuntimeInternal } from "../internal.js";
+import type { RegularTurnLoopState } from "./turn-loop-state.js";
+
+export const CONTEXT_COMPRESSION_OVERHEAD_ERROR_MESSAGE = "初始阈值过小 或 MCP 工具配置过多";
+
+export interface RequestSideCompressionOutcome {
+  compressed: boolean;
+  truncated: boolean;
+  droppedTurnCount: number;
+  estimatedTokenCount: number;
+  baselineTokens: number;
+  overheadTokens: number;
+}
+
+/**
+ * 请求侧的程序化压缩（第二级）与固定开销检查。
+ * 只改发给模型的这份条目，不写回运行历史；第一级由 microcompactIfNeeded 先完成。
+ */
+export function applyRequestSideContextCompression(
+  runtime: AgentRuntimeInternal,
+  state: RegularTurnLoopState,
+  requestEntries: readonly RuntimeMessageEntry[],
+  tools: readonly ModelToolContract[],
+  level1Applied: boolean,
+): { entries: RuntimeMessageEntry[]; outcome: RequestSideCompressionOutcome } {
+  const compression = resolveContextCompression(
+    runtime.config.contextCompression,
+    state.model.properties.contextWindow,
+  );
+  const useMidConversationSystem =
+    runtime.config.midConversationSystem?.mode === "force" ||
+    state.model.properties.supportsMidConversationSystem;
+  const entryTokens = estimateEntryTokenCounts(requestEntries, useMidConversationSystem);
+  const estimatedTokenCount = entryTokens.reduce((total, count) => total + count, 0);
+  const firstTurnStart = findTurnStartIndexes(requestEntries)[0] ?? requestEntries.length;
+  const overheadTokens =
+    entryTokens.slice(0, firstTurnStart).reduce((total, count) => total + count, 0) +
+    estimateToolDefinitionTokens(tools);
+  const baselineTokens = compression.baselineTokens;
+  const disabled: RequestSideCompressionOutcome = {
+    compressed: false,
+    truncated: false,
+    droppedTurnCount: 0,
+    estimatedTokenCount,
+    baselineTokens,
+    overheadTokens,
+  };
+  if (runtime.config.compact?.enabled === false || !compression.policy.enabled) {
+    return { entries: [...requestEntries], outcome: disabled };
+  }
+
+  // 系统提示词加工具定义是无论怎么裁对话都降不下来的固定开销，超过初始阈值就拦下。
+  if (overheadTokens > baselineTokens) {
+    throw createCoreError(CoreErrorType.ModelError, CONTEXT_COMPRESSION_OVERHEAD_ERROR_MESSAGE, {
+      context: {
+        providerCode: "context_compression_overhead_exceeded",
+        reason: "context_compression_overhead_exceeded",
+        source: "compaction",
+        overheadTokens,
+        baselineTokens,
+      },
+      recoverable: false,
+    });
+  }
+
+  const drop = dropOldestTurnsForRequest({
+    entries: requestEntries,
+    baselineTokens,
+    protectedTurns: compression.policy.protectedTurns,
+    useMidConversationSystem,
+  });
+  const hasHistoryTool = tools.some((tool) => tool.name === "History");
+  const notices = buildContextCompressionNoticeEntries({
+    compressed: level1Applied,
+    truncated: drop.droppedTurnCount > 0,
+    hasHistoryTool,
+  });
+  let entries = drop.entries;
+  if (notices.truncatedNotice) entries = insertTruncatedNotice(entries, notices.truncatedNotice);
+  if (notices.compressedNotice) entries = [...entries, notices.compressedNotice];
+
+  const outcome: RequestSideCompressionOutcome = {
+    compressed: level1Applied,
+    truncated: drop.droppedTurnCount > 0,
+    droppedTurnCount: drop.droppedTurnCount,
+    estimatedTokenCount,
+    baselineTokens,
+    overheadTokens,
+  };
+  if (outcome.compressed || outcome.truncated) {
+    runtime.logger?.info("Context compression applied to request", {
+      ...traceContextToLogContext(state.turnTraceContext),
+      baselineTokens,
+      compressed: outcome.compressed,
+      droppedTurnCount: outcome.droppedTurnCount,
+      estimatedTokenCount,
+      event: "compact.request.applied",
+      module: "core.runtime",
+      overheadTokens,
+      postTokenCount: drop.postTokenCount,
+      status: "completed",
+      truncated: outcome.truncated,
+    });
+  }
+  return { entries, outcome };
+}
+
+export function estimateToolDefinitionTokens(tools: readonly ModelToolContract[]): number {
+  let characters = 0;
+  for (const tool of tools) {
+    try {
+      characters += JSON.stringify({
+        description: tool.description,
+        name: tool.name,
+        inputSchema: tool.inputSchema,
+      }).length;
+    } catch {
+      characters += tool.name.length + (tool.description ?? "").length;
+    }
+  }
+  return Math.ceil(characters / ESTIMATED_TOKEN_CHAR_DIVISOR);
+}

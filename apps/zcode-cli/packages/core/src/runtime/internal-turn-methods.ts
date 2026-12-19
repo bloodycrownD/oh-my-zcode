@@ -78,6 +78,7 @@ import type {
   ReactiveCompactLoopContext,
   TurnRequestState,
 } from "./methods/turn-loop-state.js";
+import type { MicrocompactRuntimeContext } from "./methods/microcompact.js";
 
 export interface AgentRuntimeTurnMethods {
   admitPrompt(
@@ -181,13 +182,8 @@ export interface AgentRuntimeTurnMethods {
     turnTraceContext: TraceContext,
     events: SessionEvent[],
     abortSignal: AbortSignal | undefined,
-    context: {
-      model: Model;
-      modelStepIndex: number;
-      phase: CompactPhase;
-      turnRequestState: TurnRequestState;
-    },
-  ): Promise<void>;
+    context: MicrocompactRuntimeContext,
+  ): Promise<boolean>;
   reactiveCompactAfterContextExceeded(
     originalError: unknown,
     turnTraceContext: TraceContext,

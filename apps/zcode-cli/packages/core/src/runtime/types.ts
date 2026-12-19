@@ -1,6 +1,7 @@
 import type { RuntimeInputPresentation } from "@zcode/contracts";
 /* eslint-disable max-lines -- Runtime 类型集中承载 core/runtime 对外结构，拆分需要单独迁移。 */
 import { PermissionService, ToolScheduler } from "./deps.js";
+import type { ContextCompressionUserConfig } from "../compact/context-compression-policy.js";
 import type {
   JsonSchema,
   BackgroundResultOriginMeta,
@@ -126,6 +127,7 @@ export interface AgentRuntimeConfig {
   maxTurns?: number;
   permissionTimeoutMs?: number;
   compact?: AutoCompactPolicyConfig;
+  contextCompression?: ContextCompressionUserConfig;
   targetCompletionVerification?: { enabled?: boolean };
   midConversationSystem?: {
     mode?: "auto" | "force";

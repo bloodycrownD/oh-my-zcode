@@ -301,7 +301,6 @@ export {
   hasEnoughMessagesToCompact,
   maybeLocalMicrocompactMessages,
   shouldAutoCompact,
-  buildDefaultMicrocompactThreshold,
 } from "../compact/index.js";
 export type { AutoCompactPolicyConfig } from "../compact/index.js";
 export type { AutoCompactTokenOverride } from "../compact/index.js";

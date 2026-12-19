@@ -1,0 +1,147 @@
+import {
+  isRuntimeAttachmentEntry,
+  systemReminderAttachmentEntry,
+} from "../agent/message-history.js";
+import type { RuntimeMessageEntry } from "../agent/message-history.js";
+import { buildProviderRequestMessages } from "../runtime/helpers/provider-request-messages.js";
+import { estimateMessageTokens } from "./manual.js";
+
+export const CONTEXT_COMPRESSION_TRUNCATED_NOTICE = "【消息被截断，更多消息请调用 History 恢复】";
+export const CONTEXT_COMPRESSION_COMPRESSED_NOTICE =
+  "【消息被压缩，需要调用 History 工具恢复记忆】";
+export const CONTEXT_COMPRESSION_TRUNCATED_NOTICE_WITHOUT_HISTORY =
+  "【消息被截断，更早的消息不在上下文中】";
+export const CONTEXT_COMPRESSION_COMPRESSED_NOTICE_WITHOUT_HISTORY = "【消息被压缩】";
+
+export interface DropOldestTurnsInput {
+  entries: readonly RuntimeMessageEntry[];
+  baselineTokens: number;
+  protectedTurns: number;
+  useMidConversationSystem?: boolean;
+  /** 不看初始阈值，把保护区之外的回合全部截掉（提示过长恢复的最后手段）。 */
+  dropAllRemovable?: boolean;
+}
+
+export interface DropOldestTurnsResult {
+  entries: RuntimeMessageEntry[];
+  droppedTurnCount: number;
+  droppedEntryCount: number;
+  preTokenCount: number;
+  postTokenCount: number;
+}
+
+/**
+ * 第二级程序化压缩：只在发给模型的请求上，从最早的回合开始整回合移除，
+ * 直到估算占用不超过初始阈值或只剩保护区。运行历史与存储都不改。
+ */
+export function dropOldestTurnsForRequest(input: DropOldestTurnsInput): DropOldestTurnsResult {
+  const tokenCounts = estimateEntryTokenCounts(input.entries, input.useMidConversationSystem);
+  const preTokenCount = tokenCounts.reduce((total, count) => total + count, 0);
+  const boundaries = findTurnStartIndexes(input.entries);
+  const protectedStartIndex =
+    boundaries.length >= input.protectedTurns
+      ? boundaries[boundaries.length - input.protectedTurns]
+      : undefined;
+  const empty: DropOldestTurnsResult = {
+    entries: [...input.entries],
+    droppedTurnCount: 0,
+    droppedEntryCount: 0,
+    preTokenCount,
+    postTokenCount: preTokenCount,
+  };
+  if (protectedStartIndex === undefined) return empty;
+
+  const removableEnds = boundaries.filter((index) => index < protectedStartIndex);
+  const removableStart = removableEnds[0];
+  if (removableStart === undefined) return empty;
+
+  let total = preTokenCount;
+  let droppedTurnCount = 0;
+  let cutEnd = removableStart;
+  for (let index = 0; index < removableEnds.length; index += 1) {
+    const shouldDrop = input.dropAllRemovable === true || total > input.baselineTokens;
+    if (!shouldDrop) break;
+    const from = removableEnds[index];
+    const to = index + 1 < removableEnds.length ? removableEnds[index + 1] : protectedStartIndex;
+    for (let entryIndex = from; entryIndex < to; entryIndex += 1) {
+      total -= tokenCounts[entryIndex] ?? 0;
+    }
+    droppedTurnCount += 1;
+    cutEnd = to;
+  }
+  if (droppedTurnCount === 0) return empty;
+
+  return {
+    entries: [...input.entries.slice(0, removableStart), ...input.entries.slice(cutEnd)],
+    droppedTurnCount,
+    droppedEntryCount: cutEnd - removableStart,
+    preTokenCount,
+    postTokenCount: total,
+  };
+}
+
+/** 生成请求侧的两条提示；没有发生对应级别时返回空数组。 */
+export function buildContextCompressionNoticeEntries(input: {
+  compressed: boolean;
+  truncated: boolean;
+  hasHistoryTool: boolean;
+}): { truncatedNotice?: RuntimeMessageEntry; compressedNotice?: RuntimeMessageEntry } {
+  const truncatedText = input.hasHistoryTool
+    ? CONTEXT_COMPRESSION_TRUNCATED_NOTICE
+    : CONTEXT_COMPRESSION_TRUNCATED_NOTICE_WITHOUT_HISTORY;
+  const compressedText = input.hasHistoryTool
+    ? CONTEXT_COMPRESSION_COMPRESSED_NOTICE
+    : CONTEXT_COMPRESSION_COMPRESSED_NOTICE_WITHOUT_HISTORY;
+  return {
+    ...(input.truncated
+      ? { truncatedNotice: systemReminderAttachmentEntry("context_compression", truncatedText) }
+      : {}),
+    ...(input.compressed
+      ? { compressedNotice: systemReminderAttachmentEntry("context_compression", compressedText) }
+      : {}),
+  };
+}
+
+/** 把「被截断」提示放到剩余对话的最前面（上下文前缀之后）。 */
+export function insertTruncatedNotice(
+  entries: readonly RuntimeMessageEntry[],
+  notice: RuntimeMessageEntry,
+): RuntimeMessageEntry[] {
+  const firstTurnStart = findTurnStartIndexes(entries)[0];
+  if (firstTurnStart === undefined) return [...entries];
+  return [...entries.slice(0, firstTurnStart), notice, ...entries.slice(firstTurnStart)];
+}
+
+export function findTurnStartIndexes(entries: readonly RuntimeMessageEntry[]): number[] {
+  const indexes: number[] = [];
+  entries.forEach((entry, index) => {
+    if (isRuntimeAttachmentEntry(entry)) return;
+    if (entry.message.role !== "user") return;
+    // 系统提醒等合成用户消息也会落成 user 角色；只有真实用户消息才算回合起点。
+    if (entry.metadata && entry.metadata.source !== "real_user") return;
+    indexes.push(index);
+  });
+  return indexes;
+}
+
+export function estimateEntryTokenCounts(
+  entries: readonly RuntimeMessageEntry[],
+  useMidConversationSystem: boolean | undefined,
+): number[] {
+  const entryIndexes = new Map<RuntimeMessageEntry, number>();
+  entries.forEach((entry, index) => entryIndexes.set(entry, index));
+  const counts = new Array<number>(entries.length).fill(0);
+  const projection = buildProviderRequestMessages({
+    entries,
+    applyCacheControl: false,
+    useMidConversationSystem,
+  });
+  projection.messages.forEach((message, index) => {
+    const source = projection.sourceEntries[index];
+    if (!source) return;
+    const entryIndex = entryIndexes.get(source);
+    if (entryIndex === undefined) return;
+    counts[entryIndex] += estimateMessageTokens([message]);
+  });
+  return counts;
+}

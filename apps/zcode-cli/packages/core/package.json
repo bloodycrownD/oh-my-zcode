@@ -35,7 +35,7 @@
     "test:history-path": "node --import tsx --test scripts/test-history-path.mjs",
     "test:history-content": "node --import tsx --test scripts/test-history-content.mjs",
     "test:active-branch": "node --import tsx --test scripts/test-active-branch.mjs",
-    "test:microcompact": "node --import tsx --test scripts/test-microcompact.mjs",
+    "test:context-compression": "node --import tsx --test scripts/test-context-compression.mjs",
     "test:compact-policy": "node --import tsx --test scripts/test-compact-policy.mjs",
     "test:compact-selection": "node --import tsx --test scripts/test-compact-selection.mjs",
     "test:compact-active": "node --import tsx --test scripts/test-compact-active.mjs",

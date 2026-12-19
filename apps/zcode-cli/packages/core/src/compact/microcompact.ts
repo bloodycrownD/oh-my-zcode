@@ -9,33 +9,32 @@ import {
 import type { CompactModelMessage } from "./manual.js";
 import { estimateMessageTokens } from "./manual.js";
 
-export const MICROCOMPACT_CLEARED_TOOL_RESULT_PREFIX = "[Old tool result content cleared]";
-export const MICROCOMPACT_CLEARED_TOOL_RESULT_MESSAGE = "[Old tool result content cleared]";
-export const DEFAULT_MICROCOMPACT_KEEP_RECENT_TOOL_RESULTS = 5;
+export const MICROCOMPACT_TRUNCATION_MARK = "[已截断";
 export const DEFAULT_MICROCOMPACT_IDLE_THRESHOLD_MINUTES = 60;
 export const DEFAULT_MICROCOMPACT_MIN_TOKEN_SAVINGS = 256;
-export const DEFAULT_MICROCOMPACT_THRESHOLD_RATIO = 0.9;
-export const DEFAULT_MICROCOMPACT_THRESHOLD_BUFFER_TOKENS = 2_000;
-export const DEFAULT_MICROCOMPACT_COMPACTABLE_TOOLS = [
-  "Read",
-  "Bash",
-  "Grep",
-  "Glob",
-  "WebFetch",
-  "WebSearch",
-  "Edit",
-  "Write",
-  "ApplyPatch",
-] as const;
+export const DEFAULT_MICROCOMPACT_PROTECTED_TURNS = 3;
+export const DEFAULT_MICROCOMPACT_FIELD_CAP_CHARS = 1500;
+export const DEFAULT_MICROCOMPACT_RESULT_TRUNCATE_NOTICE =
+  "\n[已截断：原长 {length} 字符，完整内容可用 History 工具查看]";
+export const DEFAULT_MICROCOMPACT_RESULT_TRUNCATE_NOTICE_WITHOUT_HISTORY =
+  "\n[已截断：原长 {length} 字符]";
+export const DEFAULT_MICROCOMPACT_INPUT_TRUNCATE_NOTICE = "[已截断：原长 {length} 字符]";
 
 export interface LocalMicrocompactPolicyConfig {
   enabled?: boolean;
   thresholdTokens?: number;
   idleThresholdMinutes?: number;
-  keepRecentToolResults?: number;
   compactableToolNames?: readonly string[];
   clearErrorResults?: boolean;
   minTokenSavings?: number;
+  protectedTurns?: number;
+  fieldCapChars?: number;
+  /** 不看阈值与闲置时间直接触发（手动 /compact、提示过长恢复）。 */
+  force?: boolean;
+  /** 人工触发时使用的触发源，缺省为 manual。 */
+  forcedTrigger?: Extract<MicrocompactTrigger, "manual" | "reactive">;
+  resultTruncateNotice?: string;
+  inputTruncateNotice?: string;
 }
 
 export interface LocalMicrocompactMessage extends CompactModelMessage {
@@ -56,7 +55,7 @@ export interface LocalMicrocompactDecision {
     | "disabled"
     | "not_triggered"
     | "no_candidates"
-    | "nothing_to_clear"
+    | "nothing_to_truncate"
     | "below_min_savings"
     | "applied";
   thresholdTokens?: number;
@@ -74,17 +73,24 @@ interface ToolResultCandidate {
   toolCallId: string;
 }
 
-export function buildDefaultMicrocompactThreshold(autoCompactThreshold: number): number {
-  const ratioThreshold = Math.floor(autoCompactThreshold * DEFAULT_MICROCOMPACT_THRESHOLD_RATIO);
-  const bufferThreshold = autoCompactThreshold - DEFAULT_MICROCOMPACT_THRESHOLD_BUFFER_TOKENS;
-  return Math.max(0, Math.min(ratioThreshold, bufferThreshold));
+interface ToolInputCandidate {
+  index: number;
+  toolCallIndex: number;
+  toolCallId: string;
+  input: unknown;
 }
 
+/**
+ * 第一级程序化压缩：把保护区之外过长的工具结果与工具调用输入截断到字符上限。
+ * 消息条数不变，工具调用 id、名称、报错标记都不变，输入仍是合法 JSON 对象。
+ */
 export function maybeLocalMicrocompactMessages<T extends LocalMicrocompactMessage>(input: {
   config?: LocalMicrocompactPolicyConfig;
   lastAssistantCompletedAtMs?: number;
   messages: readonly T[];
   resolveToolResultName?: (message: T, index: number) => string | undefined;
+  /** 判定某条消息是否是一个新回合的起点；缺省按 user 角色计。 */
+  isTurnStart?: (message: T, index: number) => boolean;
   nowMs?: number;
 }): LocalMicrocompactResult<T> {
   const config = input.config ?? {};
@@ -113,37 +119,64 @@ export function maybeLocalMicrocompactMessages<T extends LocalMicrocompactMessag
     };
   }
 
-  const candidateGroups = collectCompactableToolResultGroups(
+  const protectedStartIndex = resolveProtectedStartIndex(messages, input.isTurnStart, config);
+  const resultCandidates = collectTruncatableToolResults(
     messages,
     config,
     input.resolveToolResultName,
   );
-  if (candidateGroups.length === 0) {
+  const inputCandidates = collectToolCallInputs(messages, config);
+  if (resultCandidates.length === 0 && inputCandidates.length === 0) {
     return {
       decision: { estimatedTokenCount, reason: "no_candidates", thresholdTokens, trigger },
       messages,
     };
   }
 
-  const keepCount =
-    positiveInt(config.keepRecentToolResults) ?? DEFAULT_MICROCOMPACT_KEEP_RECENT_TOOL_RESULTS;
-  const boundedKeepCount = Math.max(1, keepCount);
-  const clearGroupCount = Math.max(0, candidateGroups.length - boundedKeepCount);
-  if (clearGroupCount === 0) {
-    return {
-      decision: { estimatedTokenCount, reason: "nothing_to_clear", thresholdTokens, trigger },
-      messages,
-    };
-  }
+  const fieldCapChars = positiveInt(config.fieldCapChars) ?? DEFAULT_MICROCOMPACT_FIELD_CAP_CHARS;
+  const resultNotice = config.resultTruncateNotice ?? DEFAULT_MICROCOMPACT_RESULT_TRUNCATE_NOTICE;
+  const inputNotice = config.inputTruncateNotice ?? DEFAULT_MICROCOMPACT_INPUT_TRUNCATE_NOTICE;
 
-  const toClear = candidateGroups.slice(0, clearGroupCount).flat();
-  const toKeep = candidateGroups.slice(clearGroupCount).flat();
-  for (const candidate of toClear) {
+  let truncatedResultCount = 0;
+  const truncatedResultIds: string[] = [];
+  const keptResultIds: string[] = [];
+  for (const candidate of resultCandidates) {
+    if (candidate.index >= protectedStartIndex) {
+      keptResultIds.push(candidate.toolCallId);
+      continue;
+    }
     const message = messages[candidate.index];
     if (!message) continue;
-    messages[candidate.index] = {
-      ...message,
-      content: buildClearedToolResultContent(),
+    const content = truncateToolResultContent(message.content, fieldCapChars, resultNotice);
+    if (content === message.content) {
+      keptResultIds.push(candidate.toolCallId);
+      continue;
+    }
+    messages[candidate.index] = { ...message, content };
+    truncatedResultCount += 1;
+    truncatedResultIds.push(candidate.toolCallId);
+  }
+
+  let truncatedInputCount = 0;
+  const truncatedInputIds: string[] = [];
+  for (const candidate of inputCandidates) {
+    if (candidate.index >= protectedStartIndex) continue;
+    const message = messages[candidate.index];
+    const toolCall = message?.toolCalls?.[candidate.toolCallIndex];
+    if (!message || !toolCall) continue;
+    const truncated = truncateToolCallInput(candidate.input, fieldCapChars, inputNotice);
+    if (truncated === candidate.input) continue;
+    const toolCalls = message.toolCalls ? [...message.toolCalls] : [];
+    toolCalls[candidate.toolCallIndex] = { ...toolCall, input: truncated };
+    messages[candidate.index] = { ...message, toolCalls };
+    truncatedInputCount += 1;
+    truncatedInputIds.push(candidate.toolCallId);
+  }
+
+  if (truncatedResultCount === 0 && truncatedInputCount === 0) {
+    return {
+      decision: { estimatedTokenCount, reason: "nothing_to_truncate", thresholdTokens, trigger },
+      messages,
     };
   }
 
@@ -161,14 +194,17 @@ export function maybeLocalMicrocompactMessages<T extends LocalMicrocompactMessag
     decision: { estimatedTokenCount, reason: "applied", thresholdTokens, trigger },
     messages,
     payload: {
-      clearedMessageCount: toClear.length,
-      clearedToolCallIds: toClear.map((candidate) => candidate.toolCallId as ToolCallId),
-      keptToolCallIds: toKeep.map((candidate) => candidate.toolCallId as ToolCallId),
+      clearedMessageCount: truncatedResultCount,
+      clearedToolCallIds: truncatedResultIds as ToolCallId[],
+      keptToolCallIds: keptResultIds as ToolCallId[],
       postMicrocompactTokenCount: postTokenCount,
       preMicrocompactTokenCount: estimatedTokenCount,
-      strategy: MicrocompactStrategy.LocalToolResultClear,
+      strategy: MicrocompactStrategy.LocalToolIoTruncate,
       tokensSaved,
       trigger,
+      truncatedToolCallIds: Array.from(
+        new Set([...truncatedResultIds, ...truncatedInputIds]),
+      ) as ToolCallId[],
     },
   };
 }
@@ -180,9 +216,13 @@ function resolveMicrocompactTrigger(input: {
   nowMs?: number;
   thresholdTokens?: number;
 }): MicrocompactTrigger | undefined {
-  const idleThresholdMinutes =
-    positiveInt(input.config.idleThresholdMinutes) ?? DEFAULT_MICROCOMPACT_IDLE_THRESHOLD_MINUTES;
+  if (input.config.force === true) {
+    return input.config.forcedTrigger ?? MicrocompactTrigger.Manual;
+  }
+
+  const idleThresholdMinutes = resolveIdleThresholdMinutes(input.config.idleThresholdMinutes);
   if (
+    idleThresholdMinutes !== undefined &&
     input.lastAssistantCompletedAtMs !== undefined &&
     Number.isFinite(input.lastAssistantCompletedAtMs)
   ) {
@@ -199,76 +239,161 @@ function resolveMicrocompactTrigger(input: {
   return undefined;
 }
 
-function collectCompactableToolResultGroups<T extends LocalMicrocompactMessage>(
+/** 返回 undefined 表示闲置触发已关闭。 */
+function resolveIdleThresholdMinutes(value: number | undefined): number | undefined {
+  if (value === undefined) return DEFAULT_MICROCOMPACT_IDLE_THRESHOLD_MINUTES;
+  if (!Number.isFinite(value) || value <= 0) return undefined;
+  return Math.floor(value);
+}
+
+function resolveProtectedStartIndex<T extends LocalMicrocompactMessage>(
+  messages: readonly T[],
+  isTurnStart: ((message: T, index: number) => boolean) | undefined,
+  config: LocalMicrocompactPolicyConfig,
+): number {
+  const protectedTurns = positiveInt(config.protectedTurns) ?? DEFAULT_MICROCOMPACT_PROTECTED_TURNS;
+  let seen = 0;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (!message) continue;
+    const startsTurn = isTurnStart ? isTurnStart(message, index) : message.role === "user";
+    if (!startsTurn) continue;
+    seen += 1;
+    if (seen >= protectedTurns) return index;
+  }
+  return 0;
+}
+
+function collectTruncatableToolResults<T extends LocalMicrocompactMessage>(
   messages: readonly T[],
   config: LocalMicrocompactPolicyConfig,
   resolveToolResultName?: (message: T, index: number) => string | undefined,
-): ToolResultCandidate[][] {
-  const compactableTools = new Set(
-    config.compactableToolNames ?? DEFAULT_MICROCOMPACT_COMPACTABLE_TOOLS,
-  );
-  const clearErrorResults = config.clearErrorResults === true;
-  const groups: ToolResultCandidate[][] = [];
-  let currentGroup: ToolResultCandidate[] | undefined;
-
-  const flushCurrentGroup = (): void => {
-    if (currentGroup && currentGroup.length > 0) {
-      groups.push(currentGroup);
-    }
-    currentGroup = undefined;
-  };
+): ToolResultCandidate[] {
+  const compactableTools = config.compactableToolNames
+    ? new Set(config.compactableToolNames)
+    : undefined;
+  const candidates: ToolResultCandidate[] = [];
 
   messages.forEach((message, index) => {
-    if (message.role === "assistant" && message.toolCalls && message.toolCalls.length > 0) {
-      flushCurrentGroup();
-      currentGroup = [];
-      return;
-    }
-
     if (message.role !== "tool") return;
+    if (!message.toolCallId) return;
     const toolName = resolveToolResultName
       ? resolveToolResultName(message, index)
       : message.toolName;
-    if (!message.toolCallId || !toolName) return;
-    if (!compactableTools.has(toolName)) return;
-    if (message.isError && !clearErrorResults) return;
-    if (isMicrocompactClearedToolResultContent(message.content)) return;
+    if (toolName && compactableTools && !compactableTools.has(toolName)) return;
+    if (message.isError && config.clearErrorResults !== true) return;
     if (hasMediaToolResultContent(message.content)) return;
-
-    if (!currentGroup) {
-      groups.push([{ index, toolCallId: message.toolCallId }]);
-      return;
-    }
-
-    currentGroup.push({ index, toolCallId: message.toolCallId });
+    candidates.push({ index, toolCallId: message.toolCallId });
   });
 
-  flushCurrentGroup();
-  return groups;
+  return candidates;
 }
 
-function buildClearedToolResultContent(): ModelMessageContent {
-  return MICROCOMPACT_CLEARED_TOOL_RESULT_MESSAGE;
+function collectToolCallInputs<T extends LocalMicrocompactMessage>(
+  messages: readonly T[],
+  config: LocalMicrocompactPolicyConfig,
+): ToolInputCandidate[] {
+  const compactableTools = config.compactableToolNames
+    ? new Set(config.compactableToolNames)
+    : undefined;
+  const candidates: ToolInputCandidate[] = [];
+
+  messages.forEach((message, index) => {
+    if (message.role !== "assistant" || !message.toolCalls) return;
+    message.toolCalls.forEach((toolCall, toolCallIndex) => {
+      if (compactableTools && !compactableTools.has(toolCall.name)) return;
+      candidates.push({
+        index,
+        input: toolCall.input,
+        toolCallId: toolCall.id,
+        toolCallIndex,
+      });
+    });
+  });
+
+  return candidates;
 }
 
-function isMicrocompactClearedToolResultContent(content: ModelMessageContent): boolean {
-  return modelMessageContentToText(content) === MICROCOMPACT_CLEARED_TOOL_RESULT_MESSAGE;
+/** 返回原引用表示无需截断。 */
+function truncateToolResultContent(
+  content: ModelMessageContent,
+  capChars: number,
+  notice: string,
+): ModelMessageContent {
+  if (typeof content === "string") {
+    return truncateText(content, capChars, notice);
+  }
+  let changed = false;
+  const blocks = content.map((block) => {
+    if (!block || typeof block !== "object" || !("type" in block) || block.type !== "text") {
+      return block;
+    }
+    const text = truncateText(block.text, capChars, notice);
+    if (text === block.text) return block;
+    changed = true;
+    return { ...block, text };
+  });
+  return changed ? (blocks as ModelMessageContent) : content;
+}
+
+/** 递归截断对象里过长的字符串字段；返回原引用表示没有改动。 */
+export function truncateToolCallInput(input: unknown, capChars: number, notice: string): unknown {
+  return truncateValue(input, capChars, notice, 0);
+}
+
+function truncateValue(value: unknown, capChars: number, notice: string, depth: number): unknown {
+  if (typeof value === "string") {
+    return truncateText(value, capChars, notice);
+  }
+  if (depth >= 8 || value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    let changed = false;
+    const items = value.map((item) => {
+      const next = truncateValue(item, capChars, notice, depth + 1);
+      if (next !== item) changed = true;
+      return next;
+    });
+    return changed ? items : value;
+  }
+  let changed = false;
+  const output: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    const next = truncateValue(item, capChars, notice, depth + 1);
+    if (next !== item) changed = true;
+    output[key] = next;
+  }
+  return changed ? output : value;
+}
+
+function truncateText(text: string, capChars: number, notice: string): string {
+  if (text.length <= capChars || text.includes(MICROCOMPACT_TRUNCATION_MARK)) return text;
+  return text.slice(0, capChars) + notice.replace("{length}", String(text.length));
 }
 
 function hasMediaToolResultContent(content: ModelMessageContent): boolean {
   if (!Array.isArray(content)) return false;
   return content.some((block) => {
     if (!block || typeof block !== "object" || !("type" in block)) return false;
-    // video 与 image/file 同为受保护媒体：Read 视频结果漏判会被 microcompact 清掉。
+    // video 与 image/file 同为受保护媒体：Read 视频/图片结果不能被截断。
     return block.type === "image" || block.type === "video" || block.type === "file";
   });
+}
+
+export function isMicrocompactTruncatedText(text: string): boolean {
+  return text.includes(MICROCOMPACT_TRUNCATION_MARK);
+}
+
+export function microcompactResultTextLength(content: ModelMessageContent): number {
+  return modelMessageContentToText(content).length;
 }
 
 function cloneLocalMicrocompactMessage<T extends LocalMicrocompactMessage>(message: T): T {
   return {
     ...message,
     content: cloneContent(message.content),
-    toolCalls: message.toolCalls?.map((toolCall) => ({ ...toolCall })),
+    ...(message.toolCalls
+      ? { toolCalls: message.toolCalls.map((toolCall) => ({ ...toolCall })) }
+      : {}),
   };
 }
 

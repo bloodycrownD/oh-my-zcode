@@ -23,16 +23,16 @@ export {
   shouldAutoCompact,
 } from "./policy.js";
 export {
-  DEFAULT_MICROCOMPACT_COMPACTABLE_TOOLS,
-  DEFAULT_MICROCOMPACT_KEEP_RECENT_TOOL_RESULTS,
+  DEFAULT_MICROCOMPACT_FIELD_CAP_CHARS,
+  DEFAULT_MICROCOMPACT_IDLE_THRESHOLD_MINUTES,
   DEFAULT_MICROCOMPACT_MIN_TOKEN_SAVINGS,
-  DEFAULT_MICROCOMPACT_THRESHOLD_BUFFER_TOKENS,
-  DEFAULT_MICROCOMPACT_THRESHOLD_RATIO,
-  MICROCOMPACT_CLEARED_TOOL_RESULT_MESSAGE,
-  MICROCOMPACT_CLEARED_TOOL_RESULT_PREFIX,
-  buildDefaultMicrocompactThreshold,
+  DEFAULT_MICROCOMPACT_PROTECTED_TURNS,
+  MICROCOMPACT_TRUNCATION_MARK,
   maybeLocalMicrocompactMessages,
+  truncateToolCallInput,
 } from "./microcompact.js";
+export * from "./drop-oldest-turns.js";
+export * from "./context-compression-policy.js";
 export type {
   BuildManualCompactBoundaryInput,
   CompactModelMessage,

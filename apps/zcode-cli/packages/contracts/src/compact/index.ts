@@ -19,15 +19,94 @@ export type CompactTrigger = (typeof CompactTrigger)[keyof typeof CompactTrigger
 export const MicrocompactTrigger = {
   TimeBased: "time_based",
   TokenPressure: "token_pressure",
+  Manual: "manual",
+  Reactive: "reactive",
 } as const;
 
 export type MicrocompactTrigger = (typeof MicrocompactTrigger)[keyof typeof MicrocompactTrigger];
 
 export const MicrocompactStrategy = {
   LocalToolResultClear: "local_tool_result_clear",
+  LocalToolIoTruncate: "local_tool_io_truncate",
 } as const;
 
 export type MicrocompactStrategy = (typeof MicrocompactStrategy)[keyof typeof MicrocompactStrategy];
+
+export const ContextCompressionThresholdUnit = {
+  Percent: "percent",
+  Tokens: "tokens",
+} as const;
+
+export type ContextCompressionThresholdUnit =
+  (typeof ContextCompressionThresholdUnit)[keyof typeof ContextCompressionThresholdUnit];
+
+export interface ContextCompressionThreshold {
+  value: number;
+  unit: ContextCompressionThresholdUnit;
+}
+
+/** 程序化上下文压缩策略；字段缺省时由 DEFAULT_CONTEXT_COMPRESSION_POLICY 补齐。 */
+export interface ContextCompressionPolicy {
+  /** 超过则截断工具输入输出（第一级）。 */
+  compressThreshold: ContextCompressionThreshold;
+  /** 第一级后仍超过则截掉最早的回合（第二级），也是系统提示词加工具定义的上限。 */
+  baselineThreshold: ContextCompressionThreshold;
+  /** 最近若干回合不裁不截。 */
+  protectedTurns: number;
+  /** 单个工具输入字段/结果保留的字符上限。 */
+  fieldCapChars: number;
+  /** 闲置多少分钟后触发第一级；0 为关闭。 */
+  idleMinutes: number;
+}
+
+export const DEFAULT_CONTEXT_COMPRESSION_POLICY: ContextCompressionPolicy = {
+  compressThreshold: { value: 65, unit: ContextCompressionThresholdUnit.Percent },
+  baselineThreshold: { value: 30, unit: ContextCompressionThresholdUnit.Percent },
+  protectedTurns: 3,
+  fieldCapChars: 1500,
+  idleMinutes: 60,
+};
+
+export const CONTEXT_COMPRESSION_LIMITS = {
+  percent: { min: 5, max: 95 },
+  tokens: { min: 10_000, max: 10_000_000 },
+  protectedTurns: { min: 1, max: 20 },
+  fieldCapChars: { min: 200, max: 20_000 },
+  idleMinutes: { min: 0, max: 1440 },
+} as const;
+
+/** 窗口未知时按 200,000 估算，与产品新增模型时的窗口兜底一致。 */
+export const CONTEXT_COMPRESSION_FALLBACK_WINDOW_TOKENS = 200_000;
+
+export function contextCompressionThresholdToTokens(
+  threshold: ContextCompressionThreshold,
+  contextWindowTokens: number,
+): number {
+  if (threshold.unit === ContextCompressionThresholdUnit.Tokens) {
+    return Math.round(threshold.value);
+  }
+  const window =
+    Number.isFinite(contextWindowTokens) && contextWindowTokens > 0
+      ? contextWindowTokens
+      : CONTEXT_COMPRESSION_FALLBACK_WINDOW_TOKENS;
+  return Math.round((window * threshold.value) / 100);
+}
+
+export function resolveContextCompressionThresholds(
+  policy: ContextCompressionPolicy,
+  contextWindowTokens: number,
+): { compressTokens: number; baselineTokens: number } {
+  return {
+    compressTokens: contextCompressionThresholdToTokens(
+      policy.compressThreshold,
+      contextWindowTokens,
+    ),
+    baselineTokens: contextCompressionThresholdToTokens(
+      policy.baselineThreshold,
+      contextWindowTokens,
+    ),
+  };
+}
 
 export const CompactPhase = {
   StandaloneTurn: "standalone_turn",
@@ -237,14 +316,24 @@ export type CompactBoundaryPayload = Omit<
 
 export const microcompactBoundaryPayloadSchema = z
   .object({
-    trigger: z.enum([MicrocompactTrigger.TimeBased, MicrocompactTrigger.TokenPressure]),
-    strategy: z.enum([MicrocompactStrategy.LocalToolResultClear]),
+    trigger: z.enum([
+      MicrocompactTrigger.TimeBased,
+      MicrocompactTrigger.TokenPressure,
+      MicrocompactTrigger.Manual,
+      MicrocompactTrigger.Reactive,
+    ]),
+    strategy: z.enum([
+      MicrocompactStrategy.LocalToolResultClear,
+      MicrocompactStrategy.LocalToolIoTruncate,
+    ]),
     preMicrocompactTokenCount: z.number().int().nonnegative(),
     postMicrocompactTokenCount: z.number().int().nonnegative(),
     tokensSaved: z.number().int().nonnegative(),
     clearedToolCallIds: z.array(z.string().min(1)),
     keptToolCallIds: z.array(z.string().min(1)),
     clearedMessageCount: z.number().int().nonnegative(),
+    // LocalToolIoTruncate：被截断的工具调用 id（含输入被截断的调用）。
+    truncatedToolCallIds: z.array(z.string().min(1)).optional(),
     traceId: z.string().min(1),
     turnId: z.string().min(1).optional(),
   })

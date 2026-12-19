@@ -1,6 +1,5 @@
 import {
   CompactPhase,
-  CompactReason,
   createMessageId,
   traceContextToLogContext,
   TurnMachineImpl,
@@ -11,7 +10,6 @@ import {
   buildRuntimeOutputStyleReminderBody,
   buildTodoReminderBody,
   buildRuntimeProviderRequestMessages,
-  createCompactRapidRefillError,
   throwIfTurnAborted,
   shouldBuildTodoReminder,
 } from "../helpers/index.js";
@@ -21,15 +19,11 @@ import {
 } from "../../agent/message-history.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import { runModelBackedTurnStep } from "./turn-model-step.js";
+import { applyRequestSideContextCompression } from "./context-compression.js";
 import {
   AUTOMATION_MUTATION_TOOL_NAMES,
-  evaluateRapidRefill,
   isAutomationMutationRestrictedTurn,
   isUnattendedDispatchTurn,
-  MAX_CONSECUTIVE_RAPID_REFILLS,
-  RAPID_REFILL_TOOL_TURN_THRESHOLD,
-  recordCompactHistoryRound,
-  recordCompactSuccess,
   UNATTENDED_DISPATCH_DENIED_TOOL_NAMES,
 } from "./turn-loop-state.js";
 import type { RegularTurnLoopState } from "./turn-loop-state.js";
@@ -65,40 +59,17 @@ export async function runRegularTurnLoop(
 
     const compactPhase =
       state.modelStepCount === 0 ? CompactPhase.PreRequest : CompactPhase.MidTurn;
-    await this.microcompactIfNeeded(state.turnTraceContext, state.events, state.turnAbortSignal, {
-      model: state.model,
-      modelStepIndex: state.modelStepCount,
-      phase: compactPhase,
-      turnRequestState: state.turnRequestState,
-    });
-    throwIfTurnAborted(state.turnAbortSignal);
-
-    const rapidRefill = evaluateRapidRefill(state.compactTracking);
-    const autoCompactOutcome = await this.autoCompactIfNeeded(
+    const level1Applied = await this.microcompactIfNeeded(
       state.turnTraceContext,
       state.events,
       state.turnAbortSignal,
       {
-        compactReason: CompactReason.ContextLimit,
+        model: state.model,
         modelStepIndex: state.modelStepCount,
         phase: compactPhase,
-        rapidRefill,
-        model: state.model,
         turnRequestState: state.turnRequestState,
       },
     );
-    if (autoCompactOutcome === "rapid_refill_blocked") {
-      throw createCompactRapidRefillError({
-        consecutiveRapidRefills: rapidRefill.consecutiveRapidRefills,
-        maxConsecutiveRapidRefills: MAX_CONSECUTIVE_RAPID_REFILLS,
-        toolTurnThreshold: RAPID_REFILL_TOOL_TURN_THRESHOLD,
-        toolTurnsSinceCompact: rapidRefill.toolTurnsSinceCompact,
-      });
-    }
-    if (autoCompactOutcome === "compacted") {
-      recordCompactSuccess(state, rapidRefill);
-      recordCompactHistoryRound(state);
-    }
     throwIfTurnAborted(state.turnAbortSignal);
 
     await this.initializeMcp(state.turnTraceContext);
@@ -160,9 +131,13 @@ export async function runRegularTurnLoop(
         systemReminderAttachmentEntry("output_style", outputStyleReminderBody),
       ]);
     }
-    const providerEntries = [...state.turnRequestState.entries];
-    // 请求级压缩由后续步骤接入。
-    const requestEntries = providerEntries;
+    const requestEntries = applyRequestSideContextCompression(
+      this,
+      state,
+      state.turnRequestState.entries,
+      tools,
+      level1Applied,
+    ).entries;
     // provider-visible user ordering projection 会改变最终 latest user 落点，
     // cache-control 必须在 projection 后统一设置，避免 raw synthetic entry 抢占缓存锚点。
     const providerProjection = buildRuntimeProviderRequestMessages(this, {

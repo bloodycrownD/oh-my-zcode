@@ -48,6 +48,7 @@ export const SYSTEM_REMINDER_PER_REQUEST_SOURCES = [
   "model_anomaly",
   "prompt_attachment",
   "diagnostics",
+  "context_compression",
 ] as const;
 
 export type SystemReminderPrefixSource = (typeof SYSTEM_REMINDER_PREFIX_SOURCES)[number];
@@ -92,6 +93,8 @@ const SYSTEM_REMINDER_DESCRIPTORS: Record<SystemReminderSource, DescriptorShape>
   hook_context: descriptor("current_turn", "per_current_turn", true, "sr.hook_context"),
   runtime_mode: descriptor("current_turn", "per_current_turn", true, "sr.runtime_mode"),
   plan_mode_exit: descriptor("current_turn", "runtime_local", true, "sr.plan_mode_exit"),
+  // 第二级压缩只在发给模型的请求上截掉最早回合，提示随请求生成、不落 session。
+  context_compression: descriptor("current_turn", "runtime_local", true, "sr.context_compression"),
   output_style: descriptor("current_turn", "per_current_turn", true, "sr.output_style"),
   date_change: descriptor("current_turn", "runtime_local", true, "sr.date_change"),
   referenced_session_context: descriptor(

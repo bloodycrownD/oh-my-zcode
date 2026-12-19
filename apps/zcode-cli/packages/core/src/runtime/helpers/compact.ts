@@ -125,6 +125,11 @@ export function maybeLocalMicrocompactRuntimeEntries(input: {
         ? source.message.toolName
         : message.toolName;
     },
+    // 回合边界只认真实的用户消息；系统提醒等附件也会投影成 user 角色，不能算作回合。
+    isTurnStart: (message, index) => {
+      const source = projection.sourceEntries[index];
+      return source !== undefined && !isRuntimeAttachmentEntry(source) && message.role === "user";
+    },
     nowMs: input.nowMs,
   });
 
@@ -137,6 +142,9 @@ export function maybeLocalMicrocompactRuntimeEntries(input: {
 
   const entries = [...input.entries];
   const clearedToolCallIds = new Set<string>(result.payload.clearedToolCallIds);
+  const truncatedInputToolCallIds = new Set<string>(
+    result.payload.truncatedToolCallIds?.filter((id) => !clearedToolCallIds.has(id)) ?? [],
+  );
   const clearedContentByToolCallId = new Map(
     result.messages
       .filter(
@@ -147,10 +155,30 @@ export function maybeLocalMicrocompactRuntimeEntries(input: {
       )
       .map((message) => [message.toolCallId!, cloneModelMessageContent(message.content)]),
   );
+  const truncatedInputByToolCallId = new Map<string, unknown>();
+  for (const message of result.messages) {
+    for (const toolCall of message.toolCalls ?? []) {
+      if (truncatedInputToolCallIds.has(toolCall.id)) {
+        truncatedInputByToolCallId.set(toolCall.id, toolCall.input);
+      }
+    }
+  }
 
   for (let index = 0; index < entries.length; index += 1) {
     const entry = entries[index]!;
     if (isRuntimeAttachmentEntry(entry)) continue;
+    if (entry.message.role === "assistant" && entry.message.toolCalls) {
+      let changed = false;
+      const toolCalls = entry.message.toolCalls.map((toolCall) => {
+        const input = truncatedInputByToolCallId.get(toolCall.id);
+        if (input === undefined) return toolCall;
+        changed = true;
+        return { ...toolCall, input: input as typeof toolCall.input };
+      });
+      if (!changed) continue;
+      entries[index] = { ...entry, message: { ...entry.message, toolCalls } };
+      continue;
+    }
     if (entry.message.role !== "tool" || !entry.message.toolCallId) continue;
     const clearedContent = clearedContentByToolCallId.get(entry.message.toolCallId);
     if (!clearedContent) continue;
