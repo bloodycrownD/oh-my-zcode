@@ -1,3 +1,9 @@
+## [1.0.2-beta](https://github.com/bloodycrownD/oh-my-zcode/compare/v1.0.1-beta...v1.0.2-beta) (2026-12-19)
+
+### 修复
+
+- **子代理跑到一半报「初始阈值过小 或 MCP 工具配置过多」并失败**：上下文压缩在检查"系统提示词和工具定义是否过大"时，把子代理的整段对话都算了进去，对话一长就被拦下，根本轮不到自动压缩。现在只算系统提示词和工具定义，子代理的对话变长后会和主会话一样自动压缩，不再中途失败。
+
 ## [1.0.1-beta](https://github.com/bloodycrownD/oh-my-zcode/compare/v1.0.0-beta...v1.0.1-beta) (2026-12-19)
 
 ### 修复
