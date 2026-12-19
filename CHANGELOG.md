@@ -1,4 +1,4 @@
-## [Unreleased]
+## [1.0.1-beta](https://github.com/bloodycrownD/oh-my-zcode/compare/v1.0.0-beta...v1.0.1-beta) (2026-12-19)
 
 ### 修复
 
