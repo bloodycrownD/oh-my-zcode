@@ -36,7 +36,10 @@ import {
   browserSessionContextKindSchema,
 } from "../browser-use/backend.js";
 import { browserCommandResultSchema } from "../browser-use/result.js";
-import { integratedTerminalShellSelectionSchema } from "../validationAppSettings.js";
+import {
+  contextCompressionConfigSchema,
+  integratedTerminalShellSelectionSchema,
+} from "../validationAppSettings.js";
 import { zcodeTaskModeSchema } from "../zcode-task-mode-schema.js";
 import {
   zcodeDeliveryKindSchema,
@@ -1612,6 +1615,7 @@ export const zcodeSessionRuntimePreferencesResultSchema = z
   .object({
     nativeSearchEnhancementsEnabled: z.boolean(),
     memoryEnabled: z.boolean().default(false),
+    contextCompression: contextCompressionConfigSchema.optional(),
     askUserQuestionAutoResolutionEnabled: z.boolean().default(true),
     integratedTerminalShell: integratedTerminalShellSelectionSchema.optional(),
     // 兼容旧 Host：缺少字段时在协议解析边界使用当前默认策略。

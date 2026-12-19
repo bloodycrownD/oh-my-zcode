@@ -41,6 +41,32 @@ const desktopWindowSizeSchema = z.object({
   height: z.number().int().min(640),
   maximized: z.boolean(),
 });
+// 程序化上下文压缩（本项目）：所有字段可省略，省略即代理侧默认值。
+export const contextCompressionThresholdSchema = z
+  .object({
+    value: z.number(),
+    unit: z.enum(["percent", "tokens"]),
+  })
+  .strict();
+export type ContextCompressionThresholdConfig = z.infer<typeof contextCompressionThresholdSchema>;
+
+export const contextCompressionConfigSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    /** 超过则截断工具输入输出（第一级）。 */
+    compressThreshold: contextCompressionThresholdSchema.optional(),
+    /** 第一级后仍超过则截掉最早的回合（第二级）。 */
+    baselineThreshold: contextCompressionThresholdSchema.optional(),
+    /** 最近若干回合不裁不截。 */
+    protectedTurns: z.number().int().optional(),
+    /** 单个工具输入字段/结果保留的字符上限。 */
+    fieldCapChars: z.number().int().optional(),
+    /** 闲置多少分钟后触发第一级；0 为关闭。 */
+    idleMinutes: z.number().int().optional(),
+  })
+  .strict();
+export type ContextCompressionConfig = z.infer<typeof contextCompressionConfigSchema>;
+
 export const integratedTerminalShellSelectionSchema = z.discriminatedUnion("mode", [
   z.object({
     mode: z.literal("auto"),
@@ -444,6 +470,7 @@ const appSettingsObjectSchema = z.object({
   onboardingOccupation: appSettingsOccupationSchema.nullish(),
   proactiveSuggestionsEnabled: z.boolean().optional(),
   memoryEnabled: z.boolean().default(false),
+  contextCompression: contextCompressionConfigSchema.optional(),
   lastWorkspaceSession: z.array(appWorkspaceSessionEntrySchema).default([]),
   lastActiveTabIndex: z.number().int().nonnegative().default(0),
   lastActiveTaskByWorkspace: z.record(z.string(), z.string()).optional(),
@@ -525,6 +552,7 @@ export const appSettingsPatchSchema = z.object({
     .nullish(),
   proactiveSuggestionsEnabled: z.boolean().optional(),
   memoryEnabled: z.boolean().optional(),
+  contextCompression: contextCompressionConfigSchema.optional(),
   lastWorkspaceSession: z.array(appWorkspaceSessionEntrySchema).optional(),
   lastActiveTabIndex: z.number().int().nonnegative().optional(),
   lastActiveTaskByWorkspace: z.record(z.string(), z.string()).optional(),

@@ -26,6 +26,7 @@ import {
   type ZCodeProtocolTrace,
   type ZCodeSessionMode,
   type ZCodeSessionPersistence,
+  type ZCodeSessionRuntimePreferencesResult,
   type ZCodeWorkspaceRef,
 } from "@zcode/shared";
 import type { ZCodeApp, ZCodeAppOptions } from "../app/types.js";
@@ -82,6 +83,8 @@ export interface ZCodeProtocolToolInputTransmissionState {
 export interface ZCodeProtocolSessionRecord {
   app: ZCodeApp;
   memoryEnabled: boolean;
+  /** 会话创建期采用的程序化上下文压缩配置；缺省表示代理侧默认值。子会话继承父会话。 */
+  contextCompression?: ZCodeSessionRuntimePreferencesResult["contextCompression"];
   nativeSearchEnhancementsEnabled: boolean;
   modelContextBudgetStrategy: ZCodeModelContextBudgetStrategy;
   createdAt: number;

@@ -120,6 +120,9 @@ export function resolveAppRuntimeConfig(input: {
   const runtimeBuiltInModelSelectionOverrides =
     options.runtimeConfig?.subagents?.builtInModelSelectionOverrides ?? {};
   const runtimeConfig: AgentRuntimeConfig = {
+    ...(options.runtimeConfig?.contextCompression
+      ? { contextCompression: options.runtimeConfig.contextCompression }
+      : {}),
     ...options.runtimeConfig,
     bashTimeoutPolicy:
       options.runtimeConfig?.bashTimeoutPolicy ??

@@ -323,6 +323,8 @@ providerFamilyDomain?: ProviderFamilyDomain;
   nativeSearchEnhancementsEnabled?: boolean;
   /** 新建或冷恢复 Session 是否启用 Memory；默认关闭。 */
   memoryEnabled?: boolean;
+  /** 程序化上下文压缩配置；缺省表示使用代理侧默认值。 */
+  contextCompression?: import("./validationAppSettings.js").ContextCompressionConfig;
   onboardingOccupation?:
     | "office"
     | "developer"
