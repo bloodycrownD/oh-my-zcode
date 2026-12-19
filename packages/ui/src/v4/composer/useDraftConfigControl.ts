@@ -29,7 +29,10 @@ import { prepareWorkspaceWithZCodeSessionService } from "@/hooks/useWorkspacePre
 import { useZCodeSessionService } from "@/hooks/useZCodeSessionService.js";
 import { useSettings } from "@/hooks/useSettingService.js";
 import { parseModelPickerValue } from "@/lib/zcodeSessionProjection.js";
-import { initializeNewTaskDraft } from "@/v4/composer/newTaskDraft.js";
+import {
+  initializeNewTaskDraft,
+  resolveSessionDraftModelSelection,
+} from "@/v4/composer/newTaskDraft.js";
 import {
   clearV4ComposerDraft,
   persistV4ComposerDraft,
@@ -256,6 +259,20 @@ export function useDraftConfigControl(params: {
     },
     [scopeKey, workspacePath, workspaceIdentity, scopeId],
   );
+  // 已有会话：草稿里的模型选择没有思考档位时，以会话自己保存的选择为准并落回草稿，
+  // 否则每次进入会话都显示「未选择」。新建任务不走这里（默认模型只管新建）。
+  const sessionModelSelectionToAdopt = initializeAsNewTask
+    ? undefined
+    : resolveSessionDraftModelSelection(draft, sessionConfig?.modelSelection);
+  useEffect(() => {
+    if (!sessionModelSelectionToAdopt) return;
+    const target = sessionModelSelectionToAdopt;
+    updateComposerDraft((current) =>
+      resolveSessionDraftModelSelection(current, target)
+        ? { ...current, modelSelection: target }
+        : current,
+    );
+  }, [sessionModelSelectionToAdopt, updateComposerDraft]);
   const updateDraftConfig = useCallback(
     (update: (current: Partial<SessionConfigState>) => Partial<SessionConfigState>) => {
       const next = update(draftConfigRef.current);

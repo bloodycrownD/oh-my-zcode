@@ -25,6 +25,20 @@ export function resolveNewTaskDraftModelSelection(
   return recent ?? preferred ?? undefined;
 }
 
+/**
+ * 已有会话的模型选择以会话自己上次用的为准；默认模型只管新建会话。
+ * 本地草稿里的选择没有思考档位（旧版本遗留，或档位失效后被清空）时无法发送，
+ * 此时改用会话保存的选择；草稿里已有档位则不动（可能是用户还没发送的切换）。
+ */
+export function resolveSessionDraftModelSelection(
+  draft: Pick<V4ComposerDraft, "modelSelection">,
+  sessionSelection: ModelSelection | undefined,
+): ModelSelection | undefined {
+  if (!sessionSelection?.options?.reasoningLevel) return undefined;
+  if (draft.modelSelection?.options?.reasoningLevel !== undefined) return undefined;
+  return sessionSelection;
+}
+
 /** 普通新任务与首次分享导入共用初始化；模型取值见 resolveNewTaskDraftModelSelection。 */
 export function initializeNewTaskDraft(
   draft: V4ComposerDraft,

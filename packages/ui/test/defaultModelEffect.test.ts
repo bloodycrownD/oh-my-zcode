@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ModelSelection } from "@zcode/shared";
 import type { ModelSelectionView } from "@zcode/services";
-import { resolveNewTaskDraftModelSelection } from "@/v4/composer/newTaskDraft.js";
+import {
+  resolveNewTaskDraftModelSelection,
+  resolveSessionDraftModelSelection,
+} from "@/v4/composer/newTaskDraft.js";
 import { resolveWorkflowLaunchSubagentModel } from "@/components/workflow-timeline/subagent-model-label.js";
 
 const DEFAULT: ModelSelection = { providerId: "zhipu", modelId: "glm-5.4" };
@@ -77,4 +80,35 @@ test("显式 subagent_model 优先；修订与未配置时不猜", () => {
     undefined,
   );
   assert.equal(resolveWorkflowLaunchSubagentModel({ amend: false }), undefined);
+});
+
+const SESSION_SELECTION: ModelSelection = {
+  providerId: "p",
+  modelId: "m",
+  options: { reasoningLevel: "max" },
+};
+
+test("已有会话：草稿没有思考档位时采用会话保存的选择", () => {
+  assert.deepEqual(
+    resolveSessionDraftModelSelection(
+      { modelSelection: { providerId: "p", modelId: "m" } },
+      SESSION_SELECTION,
+    ),
+    SESSION_SELECTION,
+  );
+  assert.deepEqual(resolveSessionDraftModelSelection({}, SESSION_SELECTION), SESSION_SELECTION);
+});
+
+test("已有会话：草稿已有档位时不动，会话没有档位时也不采用", () => {
+  const own: ModelSelection = {
+    providerId: "p",
+    modelId: "other",
+    options: { reasoningLevel: "low" },
+  };
+  assert.equal(
+    resolveSessionDraftModelSelection({ modelSelection: own }, SESSION_SELECTION),
+    undefined,
+  );
+  assert.equal(resolveSessionDraftModelSelection({}, { providerId: "p", modelId: "m" }), undefined);
+  assert.equal(resolveSessionDraftModelSelection({}, undefined), undefined);
 });
