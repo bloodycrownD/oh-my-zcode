@@ -23,16 +23,20 @@ export function formatHistoryModelContent(
   options: HistoryFormatOptions = {},
 ): string {
   if (output.status !== "success") return formatFailure(output);
-  switch (output.action) {
-    case "read":
-      return formatRead(output);
-    case "list":
-      return formatList(output);
-    case "glob":
-      return formatPaths(output, output.paths ?? [], "No paths matched.");
-    case "grep":
-      return formatGrep(output, options);
-  }
+  const body = (() => {
+    switch (output.action) {
+      case "read":
+        return formatRead(output);
+      case "list":
+        return formatList(output);
+      case "glob":
+        return formatPaths(output, output.paths ?? [], "No paths matched.");
+      case "grep":
+        return formatGrep(output, options);
+    }
+  })();
+  // note 是给模型的补充说明（默认只搜了当前工作区、候选达上限等），必须出现在模型文本里。
+  return output.note ? `${body}\n${output.note}` : body;
 }
 
 function formatFailure(output: HistoryOutput): string {

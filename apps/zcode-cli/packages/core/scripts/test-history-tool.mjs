@@ -2318,3 +2318,41 @@ test("用户消息含 #sess_xxx 时注入指向 History 的提醒，model-only �
   );
   assert.deepEqual(modelOnlyAttachments, []);
 });
+
+test('grep 不指定 path 时只搜当前工作区；显式写 "/" 才搜全库', async () => {
+  const data = standardData();
+  // 把一个根会话挪到别的工作区；它下面的子会话与分叉跟着走。
+  data.sessions = data.sessions.map((session) =>
+    ["sess_other", "sess_orphan"].includes(session.id)
+      ? { ...session, directory: "D:/other-workspace" }
+      : session,
+  );
+  const inOther = (output) =>
+    output.matches.filter(
+      (match) => match.path.includes("/sess_other/") || match.path.includes("/sess_orphan/"),
+    );
+
+  const scoped = await runHistory({ action: "grep", param: { pattern: "e" } }, data);
+  assert.equal(scoped.output.status, "success");
+  assert.ok(scoped.output.matches.length > 0, "当前工作区应有命中");
+  assert.equal(inOther(scoped.output).length, 0, "省略 path 时不应搜到其他工作区的会话");
+  assert.match(scoped.output.note, /current workspace because path was omitted/);
+  assert.match(scoped.modelContent, /pass path="\/" to search every session/);
+
+  const all = await runHistory({ action: "grep", param: { pattern: "e", path: "/" } }, data);
+  assert.ok(inOther(all.output).length > 0, "显式写 / 时应搜到其他工作区");
+  assert.equal(all.output.note, undefined);
+
+  const sessionsPath = await runHistory(
+    { action: "grep", param: { pattern: "e", path: "/sessions" } },
+    data,
+  );
+  assert.ok(inOther(sessionsPath.output).length > 0, "显式写 /sessions 时应搜到其他工作区");
+
+  // 显式指定一个别的工作区里的会话目录：照常可以搜。
+  const explicit = await runHistory(
+    { action: "grep", param: { pattern: "zebra", path: "/sessions/sess_other/messages" } },
+    data,
+  );
+  assert.equal(explicit.output.totalCount, 1);
+});

@@ -59,10 +59,11 @@ interface StoreSearchedFiles {
  */
 export async function collectStoreSearchedFiles(input: {
   budget: HistoryLoadBudget;
+  /** 调用方在省略 path 时给出的默认范围；有值时只在这些会话里搜。 */
+  defaultScope?: { workspace: readonly SessionId[] };
   glob: string | undefined;
   loader: HistoryDataLoader;
   loadMessages: HistoryMessagesLoader;
-  matcher: (line: string) => boolean;
   mode: "literal" | "like";
   ignoreCase: boolean;
   pattern: string;
@@ -73,7 +74,11 @@ export async function collectStoreSearchedFiles(input: {
   if (!search) return { files: [] };
   const entries = scopeEntries(input.resolved.node, input.prepared);
   const coversAll = input.resolved.node.kind === "root" || input.resolved.node.kind === "sessions";
-  const scopedIds = coversAll ? undefined : [...new Set(entries.flatMap(sessionSubtreeIds))];
+  const scopedIds = input.defaultScope
+    ? [...new Set(input.defaultScope.workspace)]
+    : coversAll
+      ? undefined
+      : [...new Set(entries.flatMap(sessionSubtreeIds))];
   const result = await search({
     pattern: input.pattern,
     mode: input.mode,

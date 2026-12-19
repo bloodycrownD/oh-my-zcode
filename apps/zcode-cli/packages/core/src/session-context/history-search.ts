@@ -4,6 +4,7 @@ import {
   type HistoryGrepParam,
   type HistoryListEntry,
   type HistoryListParam,
+  type SessionId,
   type HistoryOutput,
   type HistoryReadParam,
 } from "@zcode/contracts";
@@ -48,6 +49,11 @@ export type { HistoryDataLoader } from "./history-render.js";
 export interface HistorySearchOptions {
   selfSessionId?: string;
   abortSignal?: AbortSignal;
+  /**
+   * grep 不指定 path 时的默认范围：只搜当前工作区的会话。显式写 "/" 或 "/sessions" 才搜全库。
+   * 调用方（handler）负责按当前会话的 directory 算出会话 id 列表。
+   */
+  defaultGrepScope?: { workspace: readonly SessionId[]; workspaceDirectory: string };
 }
 
 type HistoryPreparedSearch =
@@ -212,6 +218,10 @@ export async function grepHistory(
   }
   let files: HistoryDirEntry[];
   let note: string | undefined;
+  const defaultScope = options.defaultGrepScope;
+  const defaultScopeNote = defaultScope
+    ? `Searched only the ${defaultScope.workspace.length} session(s) of the current workspace because path was omitted; pass path="/" to search every session.`
+    : undefined;
   try {
     if (loader.searchSessionText) {
       // 存储层已按正文索引筛过：只为命中的会话加载消息，不受跨会话加载预算限制。
@@ -219,10 +229,10 @@ export async function grepHistory(
       budget.singleSession = true;
       const pushed = await collectStoreSearchedFiles({
         budget,
+        defaultScope,
         glob: param.glob,
         loader,
         loadMessages,
-        matcher,
         mode: param.mode ?? "literal",
         ignoreCase: param["-i"] ?? false,
         pattern: param.pattern,
@@ -236,10 +246,15 @@ export async function grepHistory(
         loadMessages,
         onVisit: () => budget.tick(),
       });
+      if (defaultScope) {
+        const scope = new Set<string>(defaultScope.workspace);
+        files = files.filter((entry) => entry.file && scope.has(entry.file.sessionId));
+      }
     }
   } catch (error) {
     return historySearchErrorOutput("grep", error);
   }
+  note ??= defaultScopeNote;
   const globPattern = param.glob;
   const searched =
     globPattern === undefined
