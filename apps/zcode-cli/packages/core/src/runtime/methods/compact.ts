@@ -1,51 +1,53 @@
 import {
   CompactPhase,
   CompactReason,
-  CompactTrigger,
+  CompactTimelineStatus,
   CoreErrorType,
-  DEFAULT_COMPACT_CONTEXT_WINDOW,
+  CompactTrigger,
   SessionEventType,
+  createMessageId,
+  createPartId,
   createModelUsageSummaryFromEvents,
   runWithContextAsync,
   traceContextToLogContext,
-  estimateMessageTokens,
-  hasEnoughMessagesToCompact,
-  shouldAutoCompact,
 } from "../deps.js";
-import type {
-  AutoCompactPolicyConfig,
-  AutoCompactTokenOverride,
-  SessionEvent,
-  TraceContext,
-  TurnId,
-} from "../deps.js";
-import type { RuntimeMessageEntry } from "../../agent/message-history.js";
+import type { Model, SessionEvent, TraceContext, TurnId } from "../deps.js";
 import {
   throwIfTurnAborted,
   createTurnFailureError,
   isTurnCancellationError,
   appendTurnOutcomeEvent,
-  buildRuntimeProviderRequestMessages,
 } from "../helpers/index.js";
-import type { TurnResult, RunModelTextRequestOptions } from "../types.js";
-import type { Model } from "../deps.js";
-import type { ProviderContextUsageSnapshot } from "../types.js";
+import type { CompactTimelineContext, TurnResult } from "../types.js";
 import type { AgentRuntimeInternal } from "../internal.js";
-import { autoCompactDecisionLogContext } from "./compact-log-context.js";
-import { resolveNormalRequestMaxOutputTokens } from "./model-token-limits.js";
-import type {
-  AutoCompactLoopContext,
-  AutoCompactOutcome,
-  CompactAttemptOutcome,
-  ReactiveCompactLoopContext,
-} from "./turn-loop-state.js";
 import { recordTurnUsageFact } from "./usage-observability.js";
-import { findLatestCommittedAssistantUsage } from "./turn-model-step-usage.js";
+import { persistCompactTimelineEvent } from "./compact-timeline-event.js";
+import { runProgrammaticCompaction } from "./programmatic-compaction.js";
+import type { ProgrammaticCompactionResult } from "./programmatic-compaction.js";
+import { createRuntimeModel } from "./runtime-model.js";
+import type { ReactiveCompactLoopContext } from "./turn-loop-state.js";
 
+/** 提示过长恢复的最多尝试次数：第一次强制第一级，第二次把保护区之外的回合全部截掉。 */
+export const MAX_REACTIVE_PROGRAMMATIC_ATTEMPTS = 2;
+
+/** 第 attempt 次恢复（从 1 起）该做什么；超过上限返回 null 表示放弃。 */
+export function resolveReactiveProgrammaticAttempt(
+  attempt: number,
+): { dropAllRemovableTurns: boolean } | null {
+  if (!Number.isInteger(attempt) || attempt < 1 || attempt > MAX_REACTIVE_PROGRAMMATIC_ATTEMPTS) {
+    return null;
+  }
+  return { dropAllRemovableTurns: attempt >= 2 };
+}
+
+/**
+ * 手动 /compact：作为手动触发源强制执行第一级，并在时间线上留一条分隔行。
+ * 第二级仍按初始阈值在之后的请求里判断，所以这里不截掉回合。
+ */
 export async function executeManualCompact(
   this: AgentRuntimeInternal,
   input: string,
-  customInstructions: string | undefined,
+  _customInstructions: string | undefined,
   turnId: TurnId,
   turnTraceContext: TraceContext,
   abortSignal?: AbortSignal,
@@ -83,26 +85,30 @@ export async function executeManualCompact(
 
     try {
       throwIfTurnAborted(abortSignal);
-      const compactResult = await this.compactActiveConversation(
-        customInstructions,
-        turnTraceContext,
+      const compactModel =
+        model ??
+        createRuntimeModel(this, {
+          selection: this.getSessionModelSelection(),
+        });
+      const compactResult = await runProgrammaticCompaction(this, {
         events,
-        {
-          abortSignal,
-          compactReason: CompactReason.UserRequested,
-          phase: CompactPhase.StandaloneTurn,
-          ...(inputId ? { sourceCommandId: inputId } : {}),
-          ...(model ? { model } : {}),
-        },
-      );
+        forcedTrigger: "manual",
+        model: compactModel,
+        traceContext: turnTraceContext,
+      });
       throwIfTurnAborted(abortSignal);
+      await persistProgrammaticCompactTimeline(this, compactResult, {
+        sourceCommandId: inputId,
+        traceContext: turnTraceContext,
+        events,
+      });
 
       const turnUsage = createModelUsageSummaryFromEvents(events);
       const completeEvent = this.createEvent(
         SessionEventType.TurnComplete,
         {
           response: compactResult.displayText,
-          tokenCount: compactResult.tokenCount,
+          tokenCount: compactResult.postTokenCount,
           usage: turnUsage,
           toolCallCount: 0,
           historyRoundCount: 1,
@@ -181,174 +187,43 @@ export async function executeManualCompact(
   });
 }
 
-export async function autoCompactIfNeeded(
-  this: AgentRuntimeInternal,
-  turnTraceContext: TraceContext,
-  events: SessionEvent[],
-  abortSignal: AbortSignal | undefined,
-  context: AutoCompactLoopContext,
-): Promise<AutoCompactOutcome> {
-  throwIfTurnAborted(abortSignal);
-
-  const config: AutoCompactPolicyConfig = {
-    contextWindow: context.model.properties.contextWindow,
-    ...this.config.compact,
-    maxOutputTokens: resolveNormalRequestMaxOutputTokens({
-      modelMaxOutputTokens: context.model.optionSpecs.maxOutputTokens.max,
+/** 手动压缩在会话时间线上留一条「上下文已压缩」分隔行（沿用上游的压缩时间线事件）。 */
+async function persistProgrammaticCompactTimeline(
+  runtime: AgentRuntimeInternal,
+  result: ProgrammaticCompactionResult,
+  options: { sourceCommandId?: string; traceContext: TraceContext; events: SessionEvent[] },
+): Promise<void> {
+  const timeline: CompactTimelineContext = {
+    operationId: `cmp_${crypto.randomUUID()}`,
+    messageId: createMessageId(),
+    partId: createPartId(),
+    trigger: CompactTrigger.Manual,
+    phase: CompactPhase.StandaloneTurn,
+    compactReason: CompactReason.UserRequested,
+    ...(options.sourceCommandId ? { sourceCommandId: options.sourceCommandId } : {}),
+    startedAt: result.startedAt,
+    preCompactTokenCount: result.preTokenCount,
+  };
+  const status = result.applied ? CompactTimelineStatus.Completed : CompactTimelineStatus.Skipped;
+  await persistCompactTimelineEvent(
+    runtime,
+    SessionEventType.CompactCompleted,
+    runtime.buildCompactTimelinePayload(timeline, {
+      endedAt: Date.now(),
+      postCompactTokenCount: result.postTokenCount,
+      replace: true,
+      status,
+      truePostCompactTokenCount: result.postTokenCount,
     }),
-    modelContextBudgetStrategy: this.config.modelContextBudgetStrategy,
-  };
-  const activeEntries = context.turnRequestState.entries;
-  const activeProjection = buildRuntimeProviderRequestMessages(this, {
-    entries: activeEntries,
-    applyCacheControl: false,
-    model: context.model,
-  });
-  const { messages: activeMessages, sourceEntries } = activeProjection;
-  const tokenOverride = buildProviderUsageTokenOverride(activeMessages, sourceEntries);
-  const decision = shouldAutoCompact({
-    messages: activeMessages,
-    config,
-    consecutiveFailures: this.autoCompactConsecutiveFailures,
-    tokenOverride,
-  });
-
-  if (!decision.shouldCompact) {
-    this.logger?.debug("Auto compact skipped", {
-      ...traceContextToLogContext(turnTraceContext),
-      event: "compact.auto.skipped",
-      module: "core.runtime",
-      compactReason: context.compactReason,
-      modelStepIndex: context.modelStepIndex,
-      phase: context.phase,
-      reason: decision.reason,
-      ...autoCompactDecisionLogContext(decision),
-    });
-    return "skipped";
-  }
-
-  if (context.rapidRefill.shouldBlock) {
-    this.logger?.warn("Autocompact rapid-refill breaker tripped", {
-      ...traceContextToLogContext(turnTraceContext),
-      event: "compact.rapid_refill_breaker",
-      compactReason: context.compactReason,
-      consecutiveRapidRefills: context.rapidRefill.consecutiveRapidRefills,
-      modelStepIndex: context.modelStepIndex,
-      module: "core.runtime",
-      phase: context.phase,
-      status: "failed",
-      toolTurnsSinceCompact: context.rapidRefill.toolTurnsSinceCompact,
-      trigger: CompactTrigger.Auto,
-      ...autoCompactDecisionLogContext(decision),
-    });
-    return "rapid_refill_blocked";
-  }
-
-  this.logger?.info("Auto compact started", {
-    ...traceContextToLogContext(turnTraceContext),
-    event: "compact.auto.started",
-    compactReason: context.compactReason,
-    modelStepIndex: context.modelStepIndex,
-    module: "core.runtime",
-    phase: context.phase,
-    ...autoCompactDecisionLogContext(decision),
-  });
-
-  try {
-    const compactResult = await this.compactActiveConversation(
-      undefined,
-      turnTraceContext,
-      events,
-      {
-        abortSignal,
-        compactContextTelemetry: {
-          inputTokens: decision.tokenCount,
-          policyContextWindowTokens: decision.contextWindow,
-          thresholdTokens: decision.threshold,
-          tokenSource: decision.tokenSource,
-        },
-        autoCompactThreshold: decision.threshold,
-        compactReason: context.compactReason,
-        phase: context.phase,
-        trigger: CompactTrigger.Auto,
-        activeEntries,
-        ...(context.model ? { model: context.model } : {}),
-      },
-    );
-    if (compactResult.outcome === "skipped") {
-      return "skipped";
-    }
-    context.turnRequestState.entries = compactResult.entries;
-    this.autoCompactConsecutiveFailures = 0;
-    this.logger?.info("Auto compact completed", {
-      ...traceContextToLogContext(turnTraceContext),
-      event: "compact.auto.completed",
-      compactReason: context.compactReason,
-      modelStepIndex: context.modelStepIndex,
-      module: "core.runtime",
-      phase: context.phase,
-      ...autoCompactDecisionLogContext(decision),
-    });
-    return "compacted";
-  } catch (error) {
-    if (isTurnCancellationError(error, abortSignal)) {
-      throw error;
-    }
-    this.autoCompactConsecutiveFailures++;
-    this.logger?.warn("Auto compact failed", {
-      ...traceContextToLogContext(turnTraceContext),
-      errorMessage: error instanceof Error ? error.message : String(error),
-      event: "compact.auto.failed",
-      failureCount: this.autoCompactConsecutiveFailures,
-      compactReason: context.compactReason,
-      modelStepIndex: context.modelStepIndex,
-      module: "core.runtime",
-      phase: context.phase,
-      ...autoCompactDecisionLogContext(decision),
-    });
-    return "failed";
-  }
-}
-
-function buildProviderUsageTokenOverride(
-  messages: RunModelTextRequestOptions["messages"],
-  sourceEntries: readonly (RuntimeMessageEntry | undefined)[],
-): AutoCompactTokenOverride | undefined {
-  const latestUsage = findLatestCommittedAssistantUsage(sourceEntries);
-  if (!latestUsage || latestUsage.messageIndex >= messages.length) {
-    return undefined;
-  }
-
-  const { baseline, messageIndex } = latestUsage;
-  const incrementalStartIndex =
-    baseline.contextUsageTokens === undefined ? messageIndex : messageIndex + 1;
-  const incrementalTokenCount = estimateMessageTokens(messages.slice(incrementalStartIndex));
-  // usage 归属于已提交 assistant，反向扫描可随 history replacement 自然移动，
-  // 不再依赖可能失效的绝对 message cursor。若 output 是否存在已被历史归一化抹平，
-  // 则 provider input 只覆盖 assistant 之前的请求，assistant 本身仍进入本地增量。
-  const providerBaseTokenCount = baseline.contextUsageTokens ?? baseline.inputTokens;
-  return {
-    baseTokenCount: providerBaseTokenCount,
-    cacheReadTokens: baseline.cacheReadTokens,
-    cacheWriteTokens: baseline.cacheWriteTokens,
-    contextUsageTokenCount: baseline.contextUsageTokens,
-    incrementalTokenCount,
-    outputTokens: baseline.outputTokens,
-    source: "provider_usage",
-    tokenCount: providerBaseTokenCount + incrementalTokenCount,
-  };
-}
-
-export function estimateCurrentModelInputTokens(
-  messages: RunModelTextRequestOptions["messages"],
-  sourceEntries: readonly (RuntimeMessageEntry | undefined)[] = [],
-): number {
-  return (
-    buildProviderUsageTokenOverride(messages, sourceEntries)?.tokenCount ??
-    estimateMessageTokens(messages)
+    options.traceContext,
+    options.events,
   );
 }
 
+/**
+ * 服务商报「提示过长」后的恢复：走同一套程序化压缩后重试，不调模型写摘要。
+ * 第一次强制第一级；第二次再把保护区之外的回合在请求侧全部截掉。
+ */
 export async function reactiveCompactAfterContextExceeded(
   this: AgentRuntimeInternal,
   originalError: unknown,
@@ -356,106 +231,48 @@ export async function reactiveCompactAfterContextExceeded(
   events: SessionEvent[],
   abortSignal: AbortSignal | undefined,
   context: ReactiveCompactLoopContext,
-): Promise<CompactAttemptOutcome> {
+  attempt: number,
+): Promise<"compacted" | "skipped" | "failed"> {
   throwIfTurnAborted(abortSignal);
+  const plan = resolveReactiveProgrammaticAttempt(attempt);
+  if (this.config.compact?.enabled === false || plan === null) {
+    return "failed";
+  }
 
-  if (this.config.compact?.enabled === false) {
-    this.logger?.warn("Reactive compact skipped because compact is disabled", {
+  const errorMessage =
+    originalError instanceof Error ? originalError.message : String(originalError);
+  try {
+    const result = await runProgrammaticCompaction(this, {
+      events,
+      forcedTrigger: "reactive",
+      model: context.model,
+      traceContext: turnTraceContext,
+      entries: context.activeEntries ?? context.turnRequestState.entries,
+      writeBack: false,
+    });
+    context.turnRequestState.entries = result.entries;
+    context.turnRequestState.dropAllRemovableTurns = plan.dropAllRemovableTurns;
+    this.logger?.warn("Reactive programmatic compaction applied after model context overflow", {
       ...traceContextToLogContext(turnTraceContext),
-      errorMessage: originalError instanceof Error ? originalError.message : String(originalError),
-      event: "compact.reactive.skipped",
+      applied: result.applied,
+      dropAllRemovableTurns: plan.dropAllRemovableTurns,
+      errorMessage,
+      event: "compact.reactive.applied",
       modelStepIndex: context.modelStepIndex,
       module: "core.runtime",
-      rapidRefillCount: context.rapidRefillCount,
-      reason: "disabled",
-    });
-    return "skipped";
-  }
-
-  const activeEntries = context.activeEntries ?? context.turnRequestState.entries;
-  const activeProjection = buildRuntimeProviderRequestMessages(this, {
-    entries: activeEntries,
-    applyCacheControl: false,
-    model: context.model,
-  });
-  const { messages: activeMessages, sourceEntries } = activeProjection;
-  if (!hasEnoughMessagesToCompact(activeMessages)) {
-    this.logger?.warn("Reactive compact skipped because there is not enough history", {
-      ...traceContextToLogContext(turnTraceContext),
-      errorMessage: originalError instanceof Error ? originalError.message : String(originalError),
-      event: "compact.reactive.skipped",
-      messageCount: activeMessages.length,
-      modelStepIndex: context?.modelStepIndex,
-      module: "core.runtime",
-      rapidRefillCount: context?.rapidRefillCount,
-      reason: "not_enough_messages",
-    });
-    return "skipped";
-  }
-
-  const tokenOverride = buildProviderUsageTokenOverride(activeMessages, sourceEntries);
-  const contextWindow = context.model.properties.contextWindow;
-
-  this.logger?.warn("Reactive compact started after model context overflow", {
-    ...traceContextToLogContext(turnTraceContext),
-    errorMessage: originalError instanceof Error ? originalError.message : String(originalError),
-    event: "compact.reactive.started",
-    messageCount: activeMessages.length,
-    modelStepIndex: context?.modelStepIndex,
-    module: "core.runtime",
-    rapidRefillCount: context?.rapidRefillCount,
-    tokenCount: estimateMessageTokens(activeMessages),
-  });
-
-  try {
-    const compactResult = await this.compactActiveConversation(
-      undefined,
-      turnTraceContext,
-      events,
-      {
-        abortSignal,
-        compactContextTelemetry: {
-          inputTokens: tokenOverride?.tokenCount ?? estimateMessageTokens(activeMessages),
-          policyContextWindowTokens:
-            contextWindow !== undefined && Number.isFinite(contextWindow) && contextWindow > 0
-              ? Math.floor(contextWindow)
-              : DEFAULT_COMPACT_CONTEXT_WINDOW,
-          tokenSource: tokenOverride?.source ?? "estimate",
-        },
-        compactReason: CompactReason.ProviderOverflow,
-        initialPromptTooLongCause: originalError,
-        phase: CompactPhase.Reactive,
-        trigger: CompactTrigger.Reactive,
-        activeEntries,
-        model: context.model,
-      },
-    );
-    if (compactResult.outcome === "skipped") {
-      return "skipped";
-    }
-    context.turnRequestState.entries = compactResult.entries;
-    this.autoCompactConsecutiveFailures = 0;
-    this.logger?.info("Reactive compact completed; retrying model request", {
-      ...traceContextToLogContext(turnTraceContext),
-      event: "compact.reactive.completed",
-      modelStepIndex: context?.modelStepIndex,
-      module: "core.runtime",
-      rapidRefillCount: context?.rapidRefillCount,
+      attempt,
     });
     return "compacted";
   } catch (error) {
     if (isTurnCancellationError(error, abortSignal)) {
       throw error;
     }
-    this.autoCompactConsecutiveFailures++;
-    this.logger?.warn("Reactive compact failed after model context overflow", {
+    this.logger?.warn("Reactive programmatic compaction failed after model context overflow", {
       ...traceContextToLogContext(turnTraceContext),
       errorMessage: error instanceof Error ? error.message : String(error),
       event: "compact.reactive.failed",
-      failureCount: this.autoCompactConsecutiveFailures,
-      modelStepIndex: context?.modelStepIndex,
+      modelStepIndex: context.modelStepIndex,
       module: "core.runtime",
-      rapidRefillCount: context?.rapidRefillCount,
     });
     return "failed";
   }

@@ -80,6 +80,7 @@ export function applyRequestSideContextCompression(
     baselineTokens,
     protectedTurns: compression.policy.protectedTurns,
     useMidConversationSystem,
+    dropAllRemovable: state.turnRequestState.dropAllRemovableTurns === true,
   });
   const hasHistoryTool = tools.some((tool) => tool.name === "History");
   const notices = buildContextCompressionNoticeEntries({

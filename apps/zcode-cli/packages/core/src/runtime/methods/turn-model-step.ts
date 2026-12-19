@@ -17,7 +17,6 @@ import {
 } from "../../agent/message-history.js";
 import {
   createModelContextExceededFinishError,
-  createCompactRapidRefillError,
   objectKeys,
   projectExecutionErrorPayload,
   finalizeSuspiciousEmptyModelResult,
@@ -54,14 +53,8 @@ import {
   isStartPlanBusyStreamRecoveryFailure,
 } from "./streaming-recovery.js";
 import type { RegularTurnLoopState } from "./turn-loop-state.js";
-import {
-  evaluateRapidRefill,
-  MAX_CONSECUTIVE_RAPID_REFILLS,
-  RAPID_REFILL_TOOL_TURN_THRESHOLD,
-  recordCompactHistoryRound,
-  recordCompactSuccess,
-  recordModelHistoryRound,
-} from "./turn-loop-state.js";
+import { resolveReactiveProgrammaticAttempt } from "./compact.js";
+import { recordCompactHistoryRound, recordModelHistoryRound } from "./turn-loop-state.js";
 import {
   estimateCurrentModelInputTokens,
   querySourceForTask,
@@ -615,6 +608,7 @@ export async function runModelBackedTurnStep(
     if (outputTokenContinuation === "continue") {
       appendOutputTokenContinuation(state.turnRequestState);
       state.reactiveCompactAttemptedInCurrentModelStep = false;
+      state.reactiveCompactAttemptCount = 0;
       state.turnMachine = new TurnMachineImpl(state.turnMachine.aggregateResults());
       return "output_continuation";
     }
@@ -701,30 +695,9 @@ async function recoverModelStepAfterContextExceeded(
   modelStepIndex: number,
   activeEntries: readonly RuntimeMessageEntry[],
 ): Promise<boolean> {
-  if (state.reactiveCompactAttemptedInCurrentModelStep) {
-    return false;
-  }
-
-  const rapidRefill = evaluateRapidRefill(state.compactTracking);
-  if (rapidRefill.shouldBlock) {
-    this.logger?.warn("Reactive compact rapid-refill breaker tripped", {
-      ...traceContextToLogContext(state.turnTraceContext),
-      event: "compact.rapid_refill_breaker",
-      consecutiveRapidRefills: rapidRefill.consecutiveRapidRefills,
-      modelStepIndex,
-      module: "core.runtime",
-      status: "failed",
-      toolTurnsSinceCompact: rapidRefill.toolTurnsSinceCompact,
-      trigger: CompactTrigger.Reactive,
-    });
-    throw createCompactRapidRefillError({
-      consecutiveRapidRefills: rapidRefill.consecutiveRapidRefills,
-      maxConsecutiveRapidRefills: MAX_CONSECUTIVE_RAPID_REFILLS,
-      toolTurnThreshold: RAPID_REFILL_TOOL_TURN_THRESHOLD,
-      toolTurnsSinceCompact: rapidRefill.toolTurnsSinceCompact,
-    });
-  }
-
+  const attempt = state.reactiveCompactAttemptCount + 1;
+  if (resolveReactiveProgrammaticAttempt(attempt) === null) return false;
+  state.reactiveCompactAttemptCount = attempt;
   state.reactiveCompactAttemptedInCurrentModelStep = true;
   const compactOutcome = await this.reactiveCompactAfterContextExceeded(
     contextError,
@@ -734,16 +707,16 @@ async function recoverModelStepAfterContextExceeded(
     {
       activeEntries,
       modelStepIndex,
-      rapidRefillCount: rapidRefill.consecutiveRapidRefills,
+      rapidRefillCount: 0,
       model: state.model,
       turnRequestState: state.turnRequestState,
     },
+    attempt,
   );
   if (compactOutcome !== "compacted") {
     return false;
   }
 
-  recordCompactSuccess(state, rapidRefill);
   recordCompactHistoryRound(state);
   state.turnMachine = new TurnMachineImpl(
     TurnMachineImpl.create(

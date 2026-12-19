@@ -35,6 +35,9 @@ const {
 } = await import("../src/agent/message-history.js");
 const { applyRequestSideContextCompression } =
   await import("../src/runtime/methods/context-compression.js");
+const { resolveReactiveProgrammaticAttempt } = await import("../src/runtime/methods/compact.js");
+const { runProgrammaticCompaction } =
+  await import("../src/runtime/methods/programmatic-compaction.js");
 
 const CAP = 200;
 const BIG = "x".repeat(5_000);
@@ -459,6 +462,7 @@ function fakeState(contextWindow) {
   return {
     model: { properties: { contextWindow, supportsMidConversationSystem: false } },
     turnTraceContext: { traceId: "t", turnId: "u" },
+    turnRequestState: { entries: [], outputTokenContinuationCount: 0 },
   };
 }
 
@@ -535,4 +539,87 @@ test("enabled=false 时请求侧不做任何处理", () => {
   assert.equal(request.length, entries.length);
   assert.equal(outcome.truncated, false);
   assert.equal(outcome.compressed, false);
+});
+
+// ┈┈ 手动触发与提示过长恢复 ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+function compactionRuntime(config, entries, withHistory = true) {
+  const events = [];
+  return {
+    events,
+    config: { contextCompression: config },
+    logger: undefined,
+    messageHistory: {
+      entries: [...entries],
+      borrowReadOnlyRuntimeEntries() {
+        return this.entries;
+      },
+      replaceMessages(next) {
+        this.entries = [...next];
+      },
+    },
+    getTools: () => (withHistory ? [{ name: "History" }] : []),
+    createEvent: (type, payload) => ({ type, payload }),
+    // 真实运行时的 appendEvent 只落库；传给它的 events 数组由调用方自己 push。
+    appendEvent: async () => {},
+  };
+}
+
+test("T-C14 手动触发：不看阈值执行第一级并写回运行历史；没有可截断内容时报告无需压缩", async () => {
+  const runtime = compactionRuntime({ protectedTurns: 1, fieldCapChars: CAP }, [
+    createRuntimeUserEntry("第一回合", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry("", [{ id: "t1", name: "Read", input: {} }]),
+    createRuntimeToolResultEntry("t1", "Read", BIG, false),
+    createRuntimeUserEntry("第二回合", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry("", [{ id: "t2", name: "Read", input: {} }]),
+    createRuntimeToolResultEntry("t2", "Read", "短结果", false),
+  ]);
+  const result = await runProgrammaticCompaction(runtime, {
+    events: runtime.events,
+    forcedTrigger: "manual",
+    model: { properties: { contextWindow: 1_000_000 } },
+    traceContext: { traceId: "t", turnId: "u" },
+  });
+  assert.equal(result.applied, true);
+  assert.equal(result.truncatedResultCount, 1);
+  assert.match(result.displayText, /已截断 1 处工具结果/);
+  assert.ok(
+    runtime.messageHistory.entries[2].message.content.length < BIG.length,
+    "已写回运行历史",
+  );
+  assert.equal(runtime.events.length, 1);
+  assert.equal(runtime.events[0].payload.trigger, "manual");
+
+  const again = await runProgrammaticCompaction(runtime, {
+    events: runtime.events,
+    forcedTrigger: "manual",
+    model: { properties: { contextWindow: 1_000_000 } },
+    traceContext: { traceId: "t", turnId: "u" },
+  });
+  assert.equal(again.applied, false);
+  assert.equal(again.displayText, "上下文已是最新，无需压缩");
+  assert.equal(runtime.events.length, 1, "无需压缩时不产生新的边界事件");
+});
+
+test("T-C16 提示过长恢复：第一次只强制第一级，第二次把保护区外的回合全部截掉，之后放弃", () => {
+  assert.deepEqual(resolveReactiveProgrammaticAttempt(1), { dropAllRemovableTurns: false });
+  assert.deepEqual(resolveReactiveProgrammaticAttempt(2), { dropAllRemovableTurns: true });
+  assert.equal(resolveReactiveProgrammaticAttempt(3), null);
+  assert.equal(resolveReactiveProgrammaticAttempt(0), null);
+
+  const runtime = fakeRuntime({ protectedTurns: 1 });
+  const state = fakeState(20_000);
+  state.turnRequestState = {
+    entries: runtimeTurns(5),
+    outputTokenContinuationCount: 0,
+    dropAllRemovableTurns: true,
+  };
+  const { outcome } = applyRequestSideContextCompression(
+    runtime,
+    state,
+    state.turnRequestState.entries,
+    [],
+    false,
+  );
+  assert.equal(outcome.droppedTurnCount, 4, "第二次恢复：保护区外的 4 个回合全部截掉");
 });

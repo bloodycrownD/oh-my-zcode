@@ -172,12 +172,6 @@ export interface AgentRuntimeTurnMethods {
     copiedMessageCount: number;
     messageIdMap: Map<MessageId, MessageId>;
   }>;
-  autoCompactIfNeeded(
-    turnTraceContext: TraceContext,
-    events: SessionEvent[],
-    abortSignal: AbortSignal | undefined,
-    context: AutoCompactLoopContext,
-  ): Promise<AutoCompactOutcome>;
   microcompactIfNeeded(
     turnTraceContext: TraceContext,
     events: SessionEvent[],
@@ -190,34 +184,8 @@ export interface AgentRuntimeTurnMethods {
     events: SessionEvent[],
     abortSignal: AbortSignal | undefined,
     context: ReactiveCompactLoopContext,
-  ): Promise<CompactAttemptOutcome>;
-  compactActiveConversation(
-    customInstructions: string | undefined,
-    turnTraceContext: TraceContext,
-    events: SessionEvent[],
-    options?: {
-      abortSignal?: AbortSignal;
-      compactContextTelemetry?: {
-        inputTokens: number;
-        policyContextWindowTokens: number;
-        thresholdTokens?: number;
-        tokenSource: "estimate" | "provider_usage";
-      };
-      autoCompactThreshold?: number;
-      compactReason?: CompactReason;
-      initialPromptTooLongCause?: unknown;
-      phase?: CompactPhase;
-      sourceCommandId?: string;
-      trigger?: CompactTrigger;
-      model?: Model;
-      activeEntries?: readonly RuntimeMessageEntry[];
-    },
-  ): Promise<{
-    displayText: string;
-    entries: readonly RuntimeMessageEntry[];
-    outcome: Extract<CompactAttemptOutcome, "compacted" | "skipped">;
-    tokenCount: number;
-  }>;
+    attempt: number,
+  ): Promise<"compacted" | "skipped" | "failed">;
   scheduleTools(toolCalls: ToolCall[]): Promise<ToolSchedule>;
   executeTools(
     toolCalls: ToolCall[],
@@ -336,31 +304,10 @@ export interface AgentRuntimeTurnMethods {
     payload: CompactTimelinePayload,
     traceContext: TraceContext,
   ): Promise<void>;
-  finishCompactTimelineFailure(options: {
-    abortSignal?: AbortSignal;
-    attempt?: number;
-    error: unknown;
-    events: SessionEvent[];
-    maxAttempts?: number;
-    timeline: CompactTimelineContext;
-    traceContext: TraceContext;
-  }): Promise<void>;
   recoverInterruptedCompactTimelines(
     messages: MessageWithParts[],
     traceContext: TraceContext,
   ): Promise<number>;
-  persistCompactSummary(
-    messageID: MessageId,
-    content: string,
-    summary: string,
-    compactBoundary: CompactBoundaryPayload,
-    traceContext: TraceContext,
-    options?: {
-      model?: Model;
-      operationId?: string;
-      postCompactReminderEntries?: readonly RuntimeMessageEntry[];
-    },
-  ): Promise<void>;
   persistUserPrompt(
     messageID: MessageId,
     input: string,

@@ -582,6 +582,7 @@ export async function executeTurnCommand(
           modelStepCount: 0,
           historyRoundCount: 0,
           reactiveCompactAttemptedInCurrentModelStep: false,
+          reactiveCompactAttemptCount: 0,
           repeatedToolCallSignature: undefined,
           repeatedToolCallStreakCount: 0,
           stopHookContinuationCount: 0,

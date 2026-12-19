@@ -67,6 +67,8 @@ export interface ReactiveCompactLoopContext {
 export interface TurnRequestState {
   entries: readonly RuntimeMessageEntry[];
   outputTokenContinuationCount: number;
+  /** 提示过长恢复升到第二次时置位：请求侧把保护区之外的回合全部截掉，不看初始阈值。 */
+  dropAllRemovableTurns?: boolean;
 }
 
 export interface RegularTurnLoopState {
@@ -96,6 +98,8 @@ export interface RegularTurnLoopState {
   /** 当前 query 已成功写入 provider 可见持久历史的 assistant/compact 产物数量。 */
   historyRoundCount: number;
   reactiveCompactAttemptedInCurrentModelStep: boolean;
+  /** 本模型步内提示过长恢复已尝试的次数。 */
+  reactiveCompactAttemptCount: number;
   repeatedToolCallSignature?: string;
   repeatedToolCallStreakCount: number;
   pendingStreamRecoveryRequest?: PendingStreamRecoveryRequest;
@@ -176,6 +180,7 @@ export function recordCompactSuccess(
 export function recordCompletedToolBatch(state: RegularTurnLoopState): void {
   // 旧 guard 活在整个用户 turn，完整工具批次结束后仍保持 used，导致后续真实 overflow 无法再次 reactive compact。
   state.reactiveCompactAttemptedInCurrentModelStep = false;
+  state.reactiveCompactAttemptCount = 0;
   if (state.compactTracking) {
     state.compactTracking.toolTurnsSinceCompact += 1;
   }
