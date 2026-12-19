@@ -26,7 +26,7 @@
  *
  * 依赖已构建的 dist：`pnpm --filter @zcode/core build`（以及 @zcode/shared /
  * @zcode/model-option-map 的 dist 兜底，见下方 resolve 钩子——与
- * test-sidecar-model-request.mjs 同一范式）。
+ * 上游压缩测试的移植脚本同一范式）。
  */
 
 import assert from "node:assert/strict";

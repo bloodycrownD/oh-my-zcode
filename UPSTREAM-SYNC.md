@@ -2,7 +2,7 @@
 
 oh-my-zcode 是 [ZCode](https://github.com/zai-org/ZCode)（Apache-2.0）的 fork。本文件是**维护者操作手册**：把上游新版本同步进本 fork 时按顺序执行，不写背景故事。
 
-红线：本 fork 的 phase 差异（遥测移除 / 原生压缩移除 / 品牌改名）是产品决策，**同步上游时不许顺手回退**。遇到上游改动与这些差异冲突时，改上游适配层，不改决策。
+红线：本 fork 的 phase 差异（遥测移除 / 品牌改名 / 不启用上游记忆功能）是产品决策，**同步上游时不许顺手回退**。遇到上游改动与这些差异冲突时，改上游适配层，不改决策。
 
 ---
 
@@ -31,7 +31,8 @@ cd .reference/ZCode && git fetch --tags && git checkout <target>
 | `baseline/v3.14.3`         | 上游 v3.14.3 快照导入点，之后所有提交都是 fork 差异 |
 | `phase1/telemetry-removed` | 遥测/崩溃上报全链移除                               |
 | `phase1/cr-fixed`          | Phase 1 评审修复收口                                |
-| `phase2b/compact-removed`  | ZCode 原生压缩移除                                  |
+| `phase2b/compact-removed`  | ZCode 原生压缩移除（历史 tag；该决策已于 2026-12 撤销） |
+| `rollback/before-upstream-align` | 与上游对齐前：原生压缩恢复的起点（分支 `beta/context-compression`） |
 | `v0.1.0`                   | 首个发布点（合规收口）                              |
 
 两个变更面：
@@ -41,7 +42,7 @@ cd .reference/ZCode && git fetch --tags && git checkout <target>
 
 **交集判定是本步骤唯一要做的事**：把上游变更文件清单与 fork 改动文件清单求交，得到"两边都动过"的文件集。交集为空 → 本次同步对 fork 无侵入，只做门禁复核即可。交集非空 → 逐个交集文件读 diff，按第 3 步映射到 phase，逐个判定：
 
-1. 上游改动是否落在 fork 已删除的代码上（遥测族 / 原生压缩族 / 品牌字面量）——落在已删除面上，**丢弃**，不重放。
+1. 上游改动是否落在 fork 已删除的代码上（遥测族 / 品牌字面量）——落在已删除面上，**丢弃**，不重放。压缩（compact）**不属于**已删除面：原生压缩已恢复，上游对它的改动按常规代码重放。
 2. 上游改动是否落在 fork 新写的适配层（`adapters`、`bootstrap`、`ui`、`desktop`）——需要人工适配 + 回归测试。
 3. 上游改动了 `preserveProviderStreamBoundaries` / raw-message / hostProcessLifetime 任一契约（见第 3 步硬约束）——停下来，先读硬约束再改。
 
@@ -54,17 +55,19 @@ cd .reference/ZCode && git fetch --tags && git checkout <target>
 | 顺序 | phase        | 同步时的处置                                                                                                                                                                                                                                                                                                                                                  |
 | ---- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1    | 遥测移除     | 上游新增遥测/上报/ARMS/OTLP 接线一律不重放（已删族的复活=回退决策）。上游删除遥测代码时，fork 侧对应文件可能已是死代码，顺手清掉                                                                                                                                                                                                                              |
-| 2    | 原生压缩移除 | 上游对压缩/compact 的改动不重放（已删族）；但 `compact_stream_boundary` / `preserveProviderStreamBoundaries` 契约字段**必须保留**——它们是压缩边界的承重面                                                                                                                                                                                                     |
+| 2    | 原生压缩（已恢复） | 上游对压缩/compact 的改动按常规重放，并重跑各包 `test:*compact*`。压缩文件若引用 fork 已删的遥测/工具搜索/代理列表，按「fork 删除前的同一上游版本」做最小适配，不把已删功能带回来                                                                                                                                                                                                     |
 | 3    | 品牌改名     | 上游新增的 ZCode 字面量（包名、目录名、市场 id、`~/.zcode`）一律改写成 fork 词汇（`omz` / `oh-my-zcode` / `~/.omz` / `oh-my-zcode-official`）；官方市场 id 需保留旧 id 别名兼容。**改名只覆盖用户级 HOME 下的 `.zcode`**——工作区级 `<cwd>/.zcode` 与插件清单目录 `.zcode-plugin/` 跟随仓库内容、不参与品牌改名，刻意保留（见 `NOTICE.md` 零节「品牌改名」行） |
 | 4    | 新增内容     | 常规上游代码                                                                                                                                                                                                                                                                                                                                                  |
 
-### 各 phase 的不可回退点（硬约束）
+### 硬约束
 
 这些是 fork 内部发明或收紧的语义，**任何同步/重构都不得回退**：
 
-| `sidecar-model-request` 命名 | `core/src/runtime/methods/sidecar-model-request.ts` | 原 compact 原语的去 compact 化改名；不要改回 compact-\* 命名 |
+- 旧版上下文工具（magic context）及其 `ctx_*` 工具、归档器专用的旁路模型请求已全部移除，不得复活。门禁：`apps/zcode-cli/packages/bootstrap/scripts/test-legacy-context-tool-removed.mjs`。
+- 上游记忆功能（`memoryEnabled`）在本 fork 不启用：`packages/services/src/setting/settingService.ts` 的读取边界把开启值强制按关闭处理，不得改成透传。
+- 旧回复里的 `§N§` 标签剥离（`packages/shared/src/text/legacy-section-tag.ts`）是数据兼容垫片，保留。
 
-表中路径除已写全前缀者外，均为**包内相对路径**（根在 `apps/zcode-cli/packages/`）：`contracts/` 指 `contracts` 包，`core/` 指 `core` 包，`bootstrap/` 指 `bootstrap` 包。`core/src/runtime/methods/sidecar-model-request.ts` 全仓只有这一处（`:80` 与 `:83` 指同一文件）。
+表中路径除已写全前缀者外，均为**包内相对路径**（根在 `apps/zcode-cli/packages/`）：`contracts/` 指 `contracts` 包，`core/` 指 `core` 包，`bootstrap/` 指 `bootstrap` 包。
 
 ## 4. 门禁清单
 
@@ -91,6 +94,9 @@ cd .reference/ZCode && git fetch --tags && git checkout <target>
 
 | 项                                      | 事实                                                                                                                                                                                                                                            | 处置                                                                                                                                                                                                                                                                                                             |
 | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 上游记忆功能 | 上游有默认关闭的记忆开关、设置分区与后台提炼；fork 已删除设置分区，并在设置读取边界把开关强制关闭 | **不要恢复**记忆设置分区，也不要删掉 `settingService.ts` 里的强制关闭逻辑（它是长期约定，不是待清理的残留） |
+| 工具搜索 / 代理列表 | 上游的 ToolSearch（服务商侧工具检索请求头）与 AgentListing（给模型的子智能体目录附件）在 fork 已删除 | 恢复或重放上游代码时若引用它们，做最小适配绕开，不带回 |
+| 对话分享 | 分享域已整体下线；上游分享相关代码（含分享时间线里的压缩行）不恢复 | 丢弃 |
 | `scripts/bootstrap.mjs` 的 submodule 行 | 上游 `bootstrap.mjs:161` 有 `runGit(["submodule","update","--init","--recursive","apps/zcode-cli"])`（连带 `gitCommand` 常量与 `runGit` 函数）。phase-0 Step 1 已删；`apps/zcode-cli` 在 fork 里是普通目录                                      | 上游同步回来后**重新删掉这三处**                                                                                                                                                                                                                                                                                 |
 | `scripts/check-workspace-freshness.mjs` | 脚本按上游 `origin/main` 设计。本 fork 若无 origin remote，默认跑法会在 `git fetch origin --prune` 硬失败退出 128                                                                                                                               | 无 remote 时用 `node scripts/check-workspace-freshness.mjs --no-fetch`（会跳过 behind-remote 与 behind-main 检查并打印"基线新鲜"）；配了 origin 的 fork 按原样跑                                                                                                                                                 |
 | `pnpm -r ls` EMFILE                     | 本机 `node-linker=hoisted`、`node_modules` 1077 项时，`pnpm -r ls --prod --json --depth Infinity` 必现 `EMFILE: too many open files`（Node 直接并发读 981 个 package.json 正常，是 pnpm 自身 fd 累积）。`licenses.mjs notices` / `check` 都经它 | 临时把 `scripts/third-party-npm.mjs` 的 `readWorkspaceProductionGraph` 改成"按 `pnpm -r ls --depth -1` 列出的项目逐个 `pnpm --filter <name> ls --prod --json --depth Infinity` 串行跑"，跑完**回滚**（与 s12 同做法）。注意 `pnpm -C <dir> ls` / `cd <dir> && pnpm ls` 在本机返回**空依赖树**，必须用 `--filter` |

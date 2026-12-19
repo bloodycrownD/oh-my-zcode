@@ -16,8 +16,11 @@ const ALLOWED = [
   "docs/**",
   "CHANGELOG.md",
   "THIRD-PARTY-NOTICES.md",
-  "apps/zcode-cli/packages/bootstrap/scripts/test-magic-context-removed.mjs",
+  ":!**/test-legacy-context-tool-removed.mjs".slice(2),
 ];
+
+// 归档器专用的旁路模型请求：上游没有，随上游原生压缩恢复后已由上游的摘要请求取代。
+const SIDECAR_PATTERN = ["sidecar","model","request"].join("-")+"|run"+["Sidecar","Model","Request"].join("");
 
 function gitGrep(pattern) {
   const args = [
@@ -48,4 +51,9 @@ test("仓库代码与配置里没有 magic-context 标识", () => {
 test("仓库里没有 ctx_* 工具名", () => {
   const hits = gitGrep(CTX_TOOL_PATTERN);
   assert.deepEqual(hits, [], `发现 ctx_* 工具名残留：\n${hits.join("\n")}`);
+});
+
+test("仓库里没有归档器专用的旁路模型请求", () => {
+  const hits = gitGrep(SIDECAR_PATTERN);
+  assert.deepEqual(hits, [], `发现旁路模型请求残留：\n${hits.join("\n")}`);
 });
