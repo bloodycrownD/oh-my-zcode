@@ -5,7 +5,6 @@ import {
   buildContextCompressionNoticeEntries,
   dropOldestTurnsForRequest,
   estimateEntryTokenCounts,
-  findTurnStartIndexes,
   insertTruncatedNotice,
 } from "../../compact/drop-oldest-turns.js";
 import { resolveContextCompression } from "../../compact/context-compression-policy.js";
@@ -44,10 +43,17 @@ export function applyRequestSideContextCompression(
     state.model.properties.supportsMidConversationSystem;
   const entryTokens = estimateEntryTokenCounts(requestEntries, useMidConversationSystem);
   const estimatedTokenCount = entryTokens.reduce((total, count) => total + count, 0);
-  const firstTurnStart = findTurnStartIndexes(requestEntries)[0] ?? requestEntries.length;
+  // 固定开销只有系统提示词（system 角色的条目）和全部工具定义。不能用「第一个回合起点之前」
+  // 来圈：子代理这类会话没有真实用户消息，那样会把整段对话都算成固定开销，对话一超过初始
+  // 阈值就被拦下，根本轮不到自动压缩。
   const overheadTokens =
-    entryTokens.slice(0, firstTurnStart).reduce((total, count) => total + count, 0) +
-    estimateToolDefinitionTokens(tools);
+    entryTokens.reduce(
+      (total, count, index) =>
+        "message" in requestEntries[index]! && requestEntries[index]!.message.role === "system"
+          ? total + count
+          : total,
+      0,
+    ) + estimateToolDefinitionTokens(tools);
   const baselineTokens = compression.baselineTokens;
   const disabled: RequestSideCompressionOutcome = {
     compressed: false,

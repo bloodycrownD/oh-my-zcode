@@ -146,7 +146,13 @@ test("工具调用输入里的嵌套字符串也会被截断，非字符串字�
 test("闲置满时长时触发；闲置时长为 0 时关闭", () => {
   const now = Date.parse("2026-12-19T12:00:00Z");
   const idle = maybeLocalMicrocompactMessages({
-    config: { enabled: true, idleThresholdMinutes: 60, fieldCapChars: CAP, minTokenSavings: 1, protectedMessages: 9 },
+    config: {
+      enabled: true,
+      idleThresholdMinutes: 60,
+      fieldCapChars: CAP,
+      minTokenSavings: 1,
+      protectedMessages: 9,
+    },
     lastAssistantCompletedAtMs: now - 61 * 60_000,
     messages: fiveTurnHistory(),
     nowMs: now,
@@ -155,7 +161,13 @@ test("闲置满时长时触发；闲置时长为 0 时关闭", () => {
   assert.equal(idle.decision.reason, "applied");
 
   const off = maybeLocalMicrocompactMessages({
-    config: { enabled: true, idleThresholdMinutes: 0, fieldCapChars: CAP, minTokenSavings: 1, protectedMessages: 9 },
+    config: {
+      enabled: true,
+      idleThresholdMinutes: 0,
+      fieldCapChars: CAP,
+      minTokenSavings: 1,
+      protectedMessages: 9,
+    },
     lastAssistantCompletedAtMs: now - 600 * 60_000,
     messages: fiveTurnHistory(),
     nowMs: now,
@@ -165,13 +177,25 @@ test("闲置满时长时触发；闲置时长为 0 时关闭", () => {
 
 test("手动触发不看阈值；第一级对已截断内容幂等", () => {
   const first = maybeLocalMicrocompactMessages({
-    config: { enabled: true, force: true, fieldCapChars: CAP, minTokenSavings: 1, protectedMessages: 9 },
+    config: {
+      enabled: true,
+      force: true,
+      fieldCapChars: CAP,
+      minTokenSavings: 1,
+      protectedMessages: 9,
+    },
     messages: fiveTurnHistory(),
   });
   assert.equal(first.decision.trigger, MicrocompactTrigger.Manual);
   assert.equal(first.decision.reason, "applied");
   const again = maybeLocalMicrocompactMessages({
-    config: { enabled: true, force: true, fieldCapChars: CAP, minTokenSavings: 1, protectedMessages: 9 },
+    config: {
+      enabled: true,
+      force: true,
+      fieldCapChars: CAP,
+      minTokenSavings: 1,
+      protectedMessages: 9,
+    },
     messages: first.messages,
   });
   assert.equal(again.decision.reason, "nothing_to_truncate");
@@ -184,7 +208,13 @@ test("媒体结果与报错结果默认不动", () => {
     { type: "image", source: { base64: "abc" } },
   ];
   const result = maybeLocalMicrocompactMessages({
-    config: { enabled: true, force: true, fieldCapChars: CAP, minTokenSavings: 1, protectedMessages: 9 },
+    config: {
+      enabled: true,
+      force: true,
+      fieldCapChars: CAP,
+      minTokenSavings: 1,
+      protectedMessages: 9,
+    },
     messages: [
       user("看图"),
       { role: "assistant", content: "", toolCalls: [{ id: "img", name: "Read", input: {} }] },
@@ -217,7 +247,13 @@ test("没有 History 时占位不提 History", () => {
 
 test("节省不足最小值时不采用截断，内容回到原样", () => {
   const result = maybeLocalMicrocompactMessages({
-    config: { enabled: true, force: true, fieldCapChars: 4_900, minTokenSavings: 1_000, protectedMessages: 9 },
+    config: {
+      enabled: true,
+      force: true,
+      fieldCapChars: 4_900,
+      minTokenSavings: 1_000,
+      protectedMessages: 9,
+    },
     messages: fiveTurnHistory(),
   });
   assert.equal(result.decision.reason, "below_min_savings");
@@ -899,4 +935,35 @@ test("token 估算对中文按两个字符一个 token 计，不再低估近一�
   const chinese = estimateMessageTokens([{ role: "user", content: "答".repeat(100) }]);
   // 同样 100 个字符，中文至少比英文多算 25 个 token（每 2 字符 1 个，而不是每 4 字符 1 个）。
   assert.ok(chinese >= ascii + 25, `中文 ${chinese} 英文 ${ascii}`);
+});
+
+test("子代理形态的会话（没有真实用户消息）：对话再长也不算固定开销，交给自动压缩", () => {
+  const runtime = fakeRuntime({});
+  const state = fakeState(20_000);
+  const smallTools = [{ name: "Read", description: "d", inputSchema: {} }];
+  // 子代理的初始提示来源不是 real_user；之后是几十步工具调用，体量远超初始阈值（6000）。
+  const entries = [
+    { kind: "attachment", content: "系统前缀", metadata: { source: "context_prefix" } },
+    createRuntimeUserEntry("摸清全部落点", { source: "subagent_agent_prompt" }),
+  ];
+  for (let index = 1; index <= 40; index += 1) {
+    entries.push(
+      createRuntimeAssistantEntry("", [{ id: `s${index}`, name: "Read", input: { p: index } }]),
+    );
+    entries.push(createRuntimeToolResultEntry(`s${index}`, "Read", "结".repeat(4_000), false));
+  }
+  const { outcome } = applyRequestSideContextCompression(
+    runtime,
+    state,
+    entries,
+    smallTools,
+    false,
+  );
+  // 初始阈值是 20,000 的 30%，即 6000；整段对话有十几万，修复前会被整体算成固定开销而报错。
+  assert.equal(outcome.baselineTokens, 6_000);
+  assert.ok(
+    outcome.overheadTokens < 1_000,
+    `固定开销应只有附件以外的系统部分: ${outcome.overheadTokens}`,
+  );
+  assert.ok(outcome.estimatedTokenCount > outcome.baselineTokens);
 });
