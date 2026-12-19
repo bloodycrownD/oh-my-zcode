@@ -26,6 +26,7 @@ const {
 } = await import("../src/compact/drop-oldest-turns.js");
 const { resolveContextCompression } = await import("../src/compact/context-compression-policy.js");
 const { maybeLocalMicrocompactRuntimeEntries } = await import("../src/runtime/helpers/compact.js");
+const { microcompactIfNeeded } = await import("../src/runtime/methods/microcompact.js");
 const {
   createRuntimeAssistantEntry,
   createRuntimeToolResultEntry,
@@ -466,9 +467,10 @@ function fakeState(contextWindow) {
   };
 }
 
-test("T-C17 第二级之后运行历史条数不变（只返回新的请求条目）", () => {
+test("T-C17 提示过长恢复升级时请求侧截掉最早回合，运行历史条数不变", () => {
   const runtime = fakeRuntime({ protectedTurns: 2 });
   const state = fakeState(20_000);
+  state.turnRequestState.dropAllRemovableTurns = true;
   const entries = runtimeTurns(6);
   const snapshot = JSON.stringify(entries);
   const { entries: request, outcome } = applyRequestSideContextCompression(
@@ -510,9 +512,11 @@ test("T-C15 系统提示词加工具定义超过初始阈值时报错，不生�
 
 test("没有 History 的运行时（工作流 actor）使用不含 History 的提示", () => {
   const runtime = fakeRuntime({ protectedTurns: 1 }, false);
+  const state = fakeState(20_000);
+  state.turnRequestState.dropAllRemovableTurns = true;
   const { entries: request } = applyRequestSideContextCompression(
     runtime,
-    fakeState(20_000),
+    state,
     runtimeTurns(4),
     [],
     true,
@@ -647,4 +651,81 @@ test("手动触发：占用超初始阈值时第二级立即写回运行历史�
     "留下截断边界事件供冷恢复使用",
   );
   assert.ok(result.postTokenCount <= 6_000, `写回后的估算 ${result.postTokenCount} 不超过初始阈值`);
+});
+
+test("初始阈值是压缩停下的位置，不是每个请求的上限：没有升级标志时请求侧不截回合", () => {
+  const runtime = fakeRuntime({ protectedTurns: 2 });
+  const entries = runtimeTurns(6);
+  const { entries: request, outcome } = applyRequestSideContextCompression(
+    runtime,
+    fakeState(20_000),
+    entries,
+    runtime.tools,
+    false,
+  );
+  assert.equal(outcome.truncated, false);
+  assert.equal(outcome.droppedTurnCount, 0);
+  assert.equal(
+    request.some((entry) => String(entry.message?.content ?? "").includes("消息被截断")),
+    false,
+  );
+});
+
+test("自动路径：占用未触发压缩时不做第二级，哪怕占用超过初始阈值", async () => {
+  const runtime = compactionRuntime({ protectedTurns: 2 }, runtimeTurns(9));
+  runtime.lastAssistantCompletedAtMs = Date.now();
+  const events = [];
+  const context = {
+    events,
+    turnTraceContext: { traceId: "t", turnId: "u" },
+    model: { properties: { contextWindow: 200_000, supportsMidConversationSystem: false } },
+    modelStepIndex: 0,
+    phase: "mid_turn",
+    turnRequestState: {
+      entries: runtime.messageHistory.entries,
+      outputTokenContinuationCount: 0,
+    },
+  };
+  const before = runtime.messageHistory.entries.length;
+  const applied = await microcompactIfNeeded.call(
+    runtime,
+    { traceId: "t", turnId: "u" },
+    events,
+    undefined,
+    context,
+  );
+  assert.equal(applied, false);
+  assert.equal(runtime.messageHistory.entries.length, before, "运行历史不变");
+  assert.equal(events.length, 0, "没有压缩边界");
+});
+
+test("自动路径：占用触发压缩后继续截到初始阈值并写回", async () => {
+  const runtime = compactionRuntime({ protectedTurns: 2 }, runtimeTurns(9));
+  runtime.lastAssistantCompletedAtMs = Date.now();
+  const events = [];
+  const context = {
+    events,
+    turnTraceContext: { traceId: "t", turnId: "u" },
+    model: { properties: { contextWindow: 20_000, supportsMidConversationSystem: false } },
+    modelStepIndex: 0,
+    phase: "mid_turn",
+    turnRequestState: {
+      entries: runtime.messageHistory.entries,
+      outputTokenContinuationCount: 0,
+    },
+  };
+  const before = runtime.messageHistory.entries.length;
+  const applied = await microcompactIfNeeded.call(
+    runtime,
+    { traceId: "t", turnId: "u" },
+    events,
+    undefined,
+    context,
+  );
+  assert.equal(applied, true);
+  assert.ok(runtime.messageHistory.entries.length < before, "运行历史立即变短");
+  assert.ok(
+    events.some((event) => event.type === "compact_boundary"),
+    "留下截断边界",
+  );
 });

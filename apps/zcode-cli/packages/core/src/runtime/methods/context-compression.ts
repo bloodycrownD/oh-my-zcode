@@ -75,12 +75,16 @@ export function applyRequestSideContextCompression(
     });
   }
 
+  // 初始阈值是一次压缩停下来的位置，不是每个请求的上限：请求侧只在提示过长恢复
+  // 升级（dropAllRemovableTurns）时才截回合，其余情况交给压缩流程在写回时完成。
+  const escalate = state.turnRequestState.dropAllRemovableTurns === true;
   const drop = dropOldestTurnsForRequest({
     entries: requestEntries,
-    baselineTokens,
     protectedTurns: compression.policy.protectedTurns,
     useMidConversationSystem,
-    dropAllRemovable: state.turnRequestState.dropAllRemovableTurns === true,
+    dropAllRemovable: escalate,
+    // 不升级时把阈值放到无穷大，等于不截。
+    baselineTokens: escalate ? baselineTokens : Number.MAX_SAFE_INTEGER,
   });
   const hasHistoryTool = tools.some((tool) => tool.name === "History");
   const notices = buildContextCompressionNoticeEntries({

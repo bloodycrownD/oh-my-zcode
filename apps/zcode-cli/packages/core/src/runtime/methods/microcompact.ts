@@ -8,6 +8,7 @@ import { resolveContextCompression } from "../../compact/context-compression-pol
 import { estimateEntryTokenCounts } from "../../compact/drop-oldest-turns.js";
 import { truncateOldestTurns } from "./compact-truncation.js";
 import { CompactReason, CompactTrigger } from "../deps.js";
+import { MicrocompactTrigger } from "@zcode/contracts";
 import { maybeLocalMicrocompactRuntimeEntries, throwIfTurnAborted } from "../helpers/index.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import type { TurnRequestState } from "./turn-loop-state.js";
@@ -70,13 +71,17 @@ export async function microcompactIfNeeded(
     useMidConversationSystem,
   });
 
+  // 第二级是一次压缩的后半段，不是每个请求的上限：只有本次确实因占用触发了压缩，
+  // 才继续截到初始阈值；闲置触发与未触发都不做第二级，否则会话会贴着初始阈值反复截断。
   if (!result.payload) {
-    await truncateIfOverBaseline(
-      this,
-      context,
-      compression.baselineTokens,
-      useMidConversationSystem,
-    );
+    if (result.decision.trigger === MicrocompactTrigger.TokenPressure) {
+      await truncateIfOverBaseline(
+        this,
+        context,
+        compression.baselineTokens,
+        useMidConversationSystem,
+      );
+    }
     this.logger?.debug("Microcompact skipped", {
       ...traceContextToLogContext(turnTraceContext),
       event: "compact.micro.skipped",
@@ -121,7 +126,14 @@ export async function microcompactIfNeeded(
     tokensSaved: payload.tokensSaved,
     trigger: payload.trigger,
   });
-  await truncateIfOverBaseline(this, context, compression.baselineTokens, useMidConversationSystem);
+  if (payload.trigger === MicrocompactTrigger.TokenPressure) {
+    await truncateIfOverBaseline(
+      this,
+      context,
+      compression.baselineTokens,
+      useMidConversationSystem,
+    );
+  }
   return true;
 }
 
