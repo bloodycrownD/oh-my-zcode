@@ -559,6 +559,8 @@ function compactionRuntime(config, entries, withHistory = true) {
       },
     },
     getTools: () => (withHistory ? [{ name: "History" }] : []),
+    readFileState: { clear() {} },
+    latestConversationMessageId: undefined,
     createEvent: (type, payload) => ({ type, payload }),
     // 真实运行时的 appendEvent 只落库；传给它的 events 数组由调用方自己 push。
     appendEvent: async () => {},
@@ -622,4 +624,27 @@ test("T-C16 提示过长恢复：第一次只强制第一级，第二次把保�
     false,
   );
   assert.equal(outcome.droppedTurnCount, 4, "第二次恢复：保护区外的 4 个回合全部截掉");
+});
+
+test("手动触发：占用超初始阈值时第二级立即写回运行历史，并留下截断边界", async () => {
+  const entries = runtimeTurns(9);
+  const runtime = compactionRuntime({ protectedTurns: 2 }, entries);
+  const result = await runProgrammaticCompaction(runtime, {
+    events: runtime.events,
+    forcedTrigger: "manual",
+    model: { properties: { contextWindow: 20_000 } },
+    traceContext: { traceId: "t", turnId: "u" },
+  });
+  assert.equal(result.applied, true);
+  assert.ok(result.droppedTurnCount >= 6, `实际截掉 ${result.droppedTurnCount} 个回合`);
+  assert.match(result.displayText, /截掉最早/);
+  const history = runtime.messageHistory.entries;
+  assert.equal(history[0].content, "系统前缀", "上下文前缀保留");
+  assert.equal(history[1].message.content, "【消息被截断，更多消息请调用 History 恢复】");
+  assert.ok(history.length < entries.length, "运行历史立即变短");
+  assert.ok(
+    runtime.events.some((event) => event.type === "compact_boundary"),
+    "留下截断边界事件供冷恢复使用",
+  );
+  assert.ok(result.postTokenCount <= 6_000, `写回后的估算 ${result.postTokenCount} 不超过初始阈值`);
 });

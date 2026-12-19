@@ -5,6 +5,9 @@ import {
   type LocalMicrocompactPolicyConfig,
 } from "../../compact/microcompact.js";
 import { resolveContextCompression } from "../../compact/context-compression-policy.js";
+import { estimateEntryTokenCounts } from "../../compact/drop-oldest-turns.js";
+import { truncateOldestTurns } from "./compact-truncation.js";
+import { CompactReason, CompactTrigger } from "../deps.js";
 import { maybeLocalMicrocompactRuntimeEntries, throwIfTurnAborted } from "../helpers/index.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import type { TurnRequestState } from "./turn-loop-state.js";
@@ -14,6 +17,8 @@ import {
 } from "./turn-output-token-continuation.js";
 
 export interface MicrocompactRuntimeContext {
+  events: SessionEvent[];
+  turnTraceContext: TraceContext;
   model: Model;
   modelStepIndex: number;
   phase: CompactPhase;
@@ -66,6 +71,12 @@ export async function microcompactIfNeeded(
   });
 
   if (!result.payload) {
+    await truncateIfOverBaseline(
+      this,
+      context,
+      compression.baselineTokens,
+      useMidConversationSystem,
+    );
     this.logger?.debug("Microcompact skipped", {
       ...traceContextToLogContext(turnTraceContext),
       event: "compact.micro.skipped",
@@ -110,5 +121,30 @@ export async function microcompactIfNeeded(
     tokensSaved: payload.tokensSaved,
     trigger: payload.trigger,
   });
+  await truncateIfOverBaseline(this, context, compression.baselineTokens, useMidConversationSystem);
   return true;
+}
+
+/** 占用仍超初始阈值时立即截掉最早的回合并写回（与上游自动压缩一致）。 */
+async function truncateIfOverBaseline(
+  runtime: AgentRuntimeInternal,
+  context: MicrocompactRuntimeContext,
+  baselineTokens: number,
+  useMidConversationSystem: boolean,
+): Promise<void> {
+  const tokens = estimateEntryTokenCounts(
+    context.turnRequestState.entries,
+    useMidConversationSystem,
+  ).reduce((total, count) => total + count, 0);
+  if (tokens <= baselineTokens) return;
+  const truncation = await truncateOldestTurns(runtime, {
+    entries: context.turnRequestState.entries,
+    events: context.events,
+    model: context.model,
+    traceContext: context.turnTraceContext,
+    trigger: CompactTrigger.Auto,
+    phase: context.phase,
+    compactReason: CompactReason.ContextLimit,
+  });
+  if (truncation.applied) context.turnRequestState.entries = truncation.entries;
 }

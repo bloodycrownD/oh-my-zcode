@@ -20,7 +20,10 @@ import {
 } from "../helpers/index.js";
 import type { CompactTimelineContext, TurnResult } from "../types.js";
 import type { AgentRuntimeInternal } from "../internal.js";
+import type { RuntimeMessageEntry } from "../../agent/message-history.js";
 import { recordTurnUsageFact } from "./usage-observability.js";
+import { resolveContextCompression } from "../../compact/context-compression-policy.js";
+import { dropOldestTurnsForRequest } from "../../compact/drop-oldest-turns.js";
 import { persistCompactTimelineEvent } from "./compact-timeline-event.js";
 import { runProgrammaticCompaction } from "./programmatic-compaction.js";
 import type { ProgrammaticCompactionResult } from "./programmatic-compaction.js";
@@ -97,6 +100,11 @@ export async function executeManualCompact(
         traceContext: turnTraceContext,
       });
       throwIfTurnAborted(abortSignal);
+      compactResult.postTokenCount = projectNextRequestTokens(
+        this,
+        compactResult.entries,
+        compactModel,
+      );
       await persistProgrammaticCompactTimeline(this, compactResult, {
         sourceCommandId: inputId,
         traceContext: turnTraceContext,
@@ -187,6 +195,29 @@ export async function executeManualCompact(
   });
 }
 
+/**
+ * 手动压缩完成后，用量面板显示的是「下一次请求实际会有的体量」：
+ * 第二级会按初始阈值截掉最早的回合，所以这里给出截掉之后的估算，而不是整段历史的估算。
+ */
+function projectNextRequestTokens(
+  runtime: AgentRuntimeInternal,
+  entries: readonly RuntimeMessageEntry[],
+  model: Model,
+): number {
+  const compression = resolveContextCompression(
+    runtime.config.contextCompression,
+    model.properties.contextWindow,
+  );
+  return dropOldestTurnsForRequest({
+    entries,
+    baselineTokens: compression.baselineTokens,
+    protectedTurns: compression.policy.protectedTurns,
+    useMidConversationSystem:
+      runtime.config.midConversationSystem?.mode === "force" ||
+      model.properties.supportsMidConversationSystem,
+  }).postTokenCount;
+}
+
 /** 手动压缩在会话时间线上留一条「上下文已压缩」分隔行（沿用上游的压缩时间线事件）。 */
 async function persistProgrammaticCompactTimeline(
   runtime: AgentRuntimeInternal,
@@ -247,8 +278,7 @@ export async function reactiveCompactAfterContextExceeded(
       forcedTrigger: "reactive",
       model: context.model,
       traceContext: turnTraceContext,
-      entries: context.activeEntries ?? context.turnRequestState.entries,
-      writeBack: false,
+      dropAllRemovable: plan.dropAllRemovableTurns,
     });
     context.turnRequestState.entries = result.entries;
     context.turnRequestState.dropAllRemovableTurns = plan.dropAllRemovableTurns;

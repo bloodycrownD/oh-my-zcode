@@ -64,6 +64,8 @@ export async function runRegularTurnLoop(
       state.events,
       state.turnAbortSignal,
       {
+        events: state.events,
+        turnTraceContext: state.turnTraceContext,
         model: state.model,
         modelStepIndex: state.modelStepCount,
         phase: compactPhase,
