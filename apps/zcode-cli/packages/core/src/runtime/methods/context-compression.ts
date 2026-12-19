@@ -12,7 +12,7 @@ import { estimateTokens } from "../../context/utils.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import type { RegularTurnLoopState } from "./turn-loop-state.js";
 
-export const CONTEXT_COMPRESSION_OVERHEAD_ERROR_MESSAGE = "初始阈值过小 或 MCP 工具配置过多";
+export const CONTEXT_COMPRESSION_OVERHEAD_ERROR_MESSAGE = "系统提示词与工具定义超过初始阈值";
 
 export interface RequestSideCompressionOutcome {
   compressed: boolean;
@@ -46,14 +46,15 @@ export function applyRequestSideContextCompression(
   // 固定开销只有系统提示词（system 角色的条目）和全部工具定义。不能用「第一个回合起点之前」
   // 来圈：子代理这类会话没有真实用户消息，那样会把整段对话都算成固定开销，对话一超过初始
   // 阈值就被拦下，根本轮不到自动压缩。
-  const overheadTokens =
-    entryTokens.reduce(
-      (total, count, index) =>
-        "message" in requestEntries[index]! && requestEntries[index]!.message.role === "system"
-          ? total + count
-          : total,
-      0,
-    ) + estimateToolDefinitionTokens(tools);
+  const systemPromptTokens = entryTokens.reduce(
+    (total, count, index) =>
+      "message" in requestEntries[index]! && requestEntries[index]!.message.role === "system"
+        ? total + count
+        : total,
+    0,
+  );
+  const toolDefinitionTokens = estimateToolDefinitionTokens(tools);
+  const overheadTokens = systemPromptTokens + toolDefinitionTokens;
   const baselineTokens = compression.baselineTokens;
   const disabled: RequestSideCompressionOutcome = {
     compressed: false,
@@ -69,16 +70,24 @@ export function applyRequestSideContextCompression(
 
   // 系统提示词加工具定义是无论怎么裁对话都降不下来的固定开销，超过初始阈值就拦下。
   if (overheadTokens > baselineTokens) {
-    throw createCoreError(CoreErrorType.ModelError, CONTEXT_COMPRESSION_OVERHEAD_ERROR_MESSAGE, {
-      context: {
-        providerCode: "context_compression_overhead_exceeded",
-        reason: "context_compression_overhead_exceeded",
-        source: "compaction",
-        overheadTokens,
-        baselineTokens,
+    // 数值字段名避开 "token" 字样，否则默认日志脱敏（sensitiveKeyPattern）会把
+    // 固定开销和初始阈值替换成 [Redacted]，事后查日志拿不到排查数字。
+    throw createCoreError(
+      CoreErrorType.ModelError,
+      `${CONTEXT_COMPRESSION_OVERHEAD_ERROR_MESSAGE}：系统提示词约 ${systemPromptTokens} tokens、工具定义约 ${toolDefinitionTokens} tokens，合计 ${overheadTokens} tokens，初始阈值 ${baselineTokens} tokens；请调大初始阈值或减少 MCP 工具`,
+      {
+        context: {
+          providerCode: "context_compression_overhead_exceeded",
+          reason: "context_compression_overhead_exceeded",
+          source: "compaction",
+          overheadEstimate: overheadTokens,
+          baselineEstimate: baselineTokens,
+          systemPromptEstimate: systemPromptTokens,
+          toolDefinitionEstimate: toolDefinitionTokens,
+        },
+        recoverable: false,
       },
-      recoverable: false,
-    });
+    );
   }
 
   // 初始阈值是一次压缩停下来的位置，不是每个请求的上限：请求侧只在提示过长恢复

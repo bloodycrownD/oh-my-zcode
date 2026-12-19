@@ -349,7 +349,7 @@ test("T-C5 回合数不足保护区时不移除；低于初始阈值时不移除
   // 保护区加上前缀就超过初始阈值：没有可砍的回合，直接报错（和固定开销超限同样处理）。
   assert.throws(
     () => dropOldestTurnsForRequest({ entries: few, baselineTokens: 1, protectedMessages: 9 }),
-    /初始阈值过小 或 保护区过大/,
+    /保护区与固定开销超过初始阈值/,
   );
   assert.equal(
     dropOldestTurnsForRequest({
@@ -545,8 +545,17 @@ test("T-C15 系统提示词加工具定义超过初始阈值时报错，不生�
         false,
       ),
     (error) => {
-      assert.equal(error.message, "初始阈值过小 或 MCP 工具配置过多");
+      assert.match(
+        error.message,
+        /系统提示词与工具定义超过初始阈值：系统提示词约 \d+ tokens、工具定义约 \d+ tokens，合计 \d+ tokens，初始阈值 6000 tokens/,
+      );
       assert.equal(error.context.providerCode, "context_compression_overhead_exceeded");
+      assert.equal(error.context.baselineEstimate, 6_000);
+      assert.equal(
+        error.context.overheadEstimate,
+        error.context.systemPromptEstimate + error.context.toolDefinitionEstimate,
+      );
+      assert.ok(error.context.toolDefinitionEstimate > 10_000);
       return true;
     },
   );
@@ -913,8 +922,13 @@ test("第二级：砍到保护区边缘仍超过初始阈值时直接报错，�
   assert.throws(
     () => dropOldestTurnsForRequest({ entries, baselineTokens: 1, protectedMessages: 9 }),
     (error) => {
-      assert.equal(error.message, "初始阈值过小 或 保护区过大");
+      assert.match(
+        error.message,
+        /保护区与固定开销超过初始阈值：保护区（最近 9 条消息）与固定开销约 \d+ tokens，初始阈值 1 tokens/,
+      );
       assert.equal(error.context.providerCode, "context_compression_protected_zone_exceeded");
+      assert.equal(error.context.baselineEstimate, 1);
+      assert.ok(error.context.keptEstimate > 1);
       assert.equal(error.context.protectedMessages, 9);
       return true;
     },

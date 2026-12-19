@@ -13,7 +13,7 @@ export const CONTEXT_COMPRESSION_COMPRESSED_NOTICE =
 export const CONTEXT_COMPRESSION_TRUNCATED_NOTICE_WITHOUT_HISTORY =
   "【消息被截断，更早的消息不在上下文中】";
 export const CONTEXT_COMPRESSION_COMPRESSED_NOTICE_WITHOUT_HISTORY = "【消息被压缩】";
-export const CONTEXT_COMPRESSION_PROTECTED_ZONE_ERROR_MESSAGE = "初始阈值过小 或 保护区过大";
+export const CONTEXT_COMPRESSION_PROTECTED_ZONE_ERROR_MESSAGE = "保护区与固定开销超过初始阈值";
 
 export interface DropOldestTurnsInput {
   entries: readonly RuntimeMessageEntry[];
@@ -39,17 +39,22 @@ export function throwProtectedZoneExceeded(input: {
   baselineTokens: number;
   protectedMessages: number;
 }): never {
-  throw createCoreError(CoreErrorType.ModelError, CONTEXT_COMPRESSION_PROTECTED_ZONE_ERROR_MESSAGE, {
-    context: {
-      providerCode: "context_compression_protected_zone_exceeded",
-      reason: "context_compression_protected_zone_exceeded",
-      source: "compaction",
-      postTokenCount: input.postTokenCount,
-      baselineTokens: input.baselineTokens,
-      protectedMessages: input.protectedMessages,
+  // 数值字段名避开 "token" 字样，否则日志脱敏会把排查数字替换成 [Redacted]。
+  throw createCoreError(
+    CoreErrorType.ModelError,
+    `${CONTEXT_COMPRESSION_PROTECTED_ZONE_ERROR_MESSAGE}：保护区（最近 ${input.protectedMessages} 条消息）与固定开销约 ${input.postTokenCount} tokens，初始阈值 ${input.baselineTokens} tokens；请调大初始阈值或减小保护区消息数`,
+    {
+      context: {
+        providerCode: "context_compression_protected_zone_exceeded",
+        reason: "context_compression_protected_zone_exceeded",
+        source: "compaction",
+        keptEstimate: input.postTokenCount,
+        baselineEstimate: input.baselineTokens,
+        protectedMessages: input.protectedMessages,
+      },
+      recoverable: false,
     },
-    recoverable: false,
-  });
+  );
 }
 
 /**
