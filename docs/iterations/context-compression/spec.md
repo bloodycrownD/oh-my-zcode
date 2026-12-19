@@ -41,12 +41,12 @@ date: 2026-12-19
 - **触发口径**：对**完整原始历史**做本地 token 估算 `rawTokens`（新函数 `estimateEntriesTokens`，统一口径：文本与工具输入 JSON 的字符数，中文 x2，除以 3；条目上如有服务商实测用量且该请求未经压缩，可用它校准——首版不做校准）。
 - **回合推导**：把上下文前缀（system 与 meta 附件，`countContextPrefixMessages`）之后的消息按"一条真实用户消息起、到下一条真实用户消息前"切成回合；`role: "tool"` 结果归属它前面的 assistant。附件/提醒条目归属其所在位置。`queryScope: "output_token_continuation"` 的条目随其后条目处理。
 - **保护区**：最近 `protectedTurns` 个回合（默认 3）原样保留。
-- **第一级（裁剪工具输入输出）**，当 `rawTokens > compressThresholdTokens`：
+- **第一级（裁剪工具输入输出）**，当 `rawTokens > compressThresholdTokens（= compressThreshold 按单位换算后的 token 数）`：
   - 对保护区之外的工具调用输入：逐个字符串字段超过 `fieldCapChars`（默认 1500）的替换为占位；工具名与调用 id 不变，输入保持合法 JSON 对象。
   - 对保护区之外的工具结果：`content` 超过 `fieldCapChars` 的替换为占位；`toolCallId`、`toolName`、`isError` 不变。
   - 占位文本（中文界面语言时）：`[已压缩：原内容 N 字符。需要时用 History 工具的 grep 在 /self 中检索关键词后 read 对应消息]`；英文界面语言时用对应英文。工具不可用时（见下）去掉后半句。
   - 裁剪后在请求末尾追加一条"已压缩"提示。
-- **第二级（截掉最早的旧消息）**，当裁剪后估算仍 `> baselineThresholdTokens`：
+- **第二级（截掉最早的旧消息）**，当裁剪后估算仍 `> baselineThresholdTokens`（同上换算）：
   - 从最早的回合开始整回合移除（连同其工具结果与所属附件），直到剩余估算 `≤ baselineThresholdTokens` 或只剩保护区。
   - 不得切断工具调用与结果；不得移除上下文前缀与当前用户消息。
   - 在上下文前缀之后、剩余第一条消息之前插入"已截断"提示。
@@ -57,12 +57,16 @@ date: 2026-12-19
 
   | 字段 | 类型 | 默认 | 说明 |
   | --- | --- | --- | --- |
-  | `compressThresholdTokens` | 正整数或 0 | 0 | 0 = 自动：模型上下文窗口 × 0.65 |
-  | `baselineThresholdTokens` | 正整数或 0 | 0 | 0 = 自动：模型上下文窗口 × 0.40 |
+  | `compressThreshold` | `{ value, unit }` | `{ 65, "percent" }` | 超过则裁剪工具输入输出 |
+  | `baselineThreshold` | `{ value, unit }` | `{ 40, "percent" }` | 裁剪后仍超过则截掉最早的回合 |
   | `protectedTurns` | 整数 1–20 | 3 | 最近若干回合不裁不截 |
   | `fieldCapChars` | 整数 200–20000 | 1500 | 单个工具输入字段/结果保留的字符上限 |
 
-  - 自动值在窗口未知时回落到 200,000——与产品已有的模型窗口兜底一致（设置页新增模型与旧配置缺窗口时都按 200,000 写入/读取），不另立数字。校验 `baselineThresholdTokens < compressThresholdTokens`（两者都显式时），不满足则整体回落默认值并记一条警告日志。
+  - **两个阈值各带单位**：`unit` 取 `"percent"`（占模型上下文窗口的百分比）或 `"tokens"`（固定 token 数）。两个阈值的单位可以不同（例如压缩阈值填 65%、初始阈值填 80,000 tokens）。
+  - 取值范围：百分比 5–95；token 数 10,000–10,000,000。超出范围的配置被拒绝、不写盘。
+  - **统一换算成 token 再比较**：百分比阈值在运行时按当前会话模型的窗口换算；窗口查不到时按 200,000 算——与产品已有的模型窗口兜底一致（设置页新增模型与旧配置缺窗口时都按 200,000 写入/读取），不另立数字。内部只有一种比较口径（token），单位只是用户填写的表达方式。
+  - 校验换算后的 `baseline < compress`；不满足则两个阈值整体回落默认值并记一条警告日志。
+  - 界面与日志里一律显示换算后的 token 数（例如"压缩阈值 130,000 tokens（65%）"），用户用哪种单位填写都能直接和当前占用对比。
   - 新会话、新子代理、新工作流子运行时在创建运行时时读取配置；**运行中的会话不热更新**（修改后对之后新建的会话生效）。
 
 ### B. 移除 magic-context：按清单整删 + 改引用 + 机械验收
@@ -80,7 +84,7 @@ date: 2026-12-19
 
 ### C. 界面
 
-- **设置页**：保留分区 id `context`（导航与本地存储兼容），标题改为"上下文压缩"，组件替换为 `ContextCompressionSettingsSection`：四个数值字段 + 读写走新的一对 RPC（`workspace/readContextCompressionConfig`、`workspace/updateContextCompressionConfig`），沿用"读取 → 表单 → 防抖保存 → 失败回滚"的形态。表单里显示自动值解析后的实际 token 数。"记忆"分区（`memory`）整删。
+- **设置页**：保留分区 id `context`（导航与本地存储兼容），标题改为"上下文压缩"，组件替换为 `ContextCompressionSettingsSection`：两个阈值各一个数值框加一个单位下拉（百分比 / token），另两个数值字段；读写走新的一对 RPC（`workspace/readContextCompressionConfig`、`workspace/updateContextCompressionConfig`），沿用"读取 → 表单 → 防抖保存 → 失败回滚"的形态。每个阈值旁边显示换算后的实际 token 数。"记忆"分区（`memory`）整删。
 - **用量面板**：保留通用的"已用 / 窗口上限"部分；删掉 magic-context 的五行摘要；新增一行"压缩阈值 N tokens"，并在本请求发生过压缩或截断时显示对应状态。数据来自快照 `usage.contextCompression`。
 - **斜杠命令**：`/ctx-status`、`/ctx-reduce`、`/ctx-expand`、`/ctx-recomp` 及其帮助文案、ACK 分发整删（界面与命令行两侧）。
 - **文案**：两套 locale 同步删除 `settings.memory.*`、`settings.context.*` 旧键、`chat.contextUsage.magicContext.*`、`chat.ctx.*`、`/ctx-*` 帮助；新增键数量以 `scripts/check-i18n-parity.mjs` 通过为准。
@@ -189,7 +193,7 @@ packages/services/src/zcode-agent/context-compression-workspace-methods.ts
 - T-C7 — blocking: yes — 可调用工具清单里没有 `History` 时，提示文本不含"History"；有则含（Step 2）。
 - T-C8 — blocking: yes — 幂等：对同一输入调用两次结果逐项相等；输入条目未被修改（Step 2）。
 - T-C9 — blocking: yes — 回合切分：连续多条工具结果归属同一回合；附件与提醒条目归属所在位置；续写条目随其后条目（Step 1）。
-- T-C10 — blocking: yes — 配置校验：显式阈值下 `baseline >= compress` 时回落默认值；自动阈值在窗口已知与未知时分别取窗口比例与 200,000 比例（Step 4）。
+- T-C10 — blocking: yes — 配置校验：百分比与 token 两种单位分别换算成 token（窗口未知按 200,000）；两个阈值单位不同时按换算结果比较，`baseline >= compress` 时整体回落默认值；超出取值范围（百分比 5–95、token 10,000–10,000,000）被拒绝且不写盘（Step 4）。
 - T-C11 — blocking: yes — 触发判定基于原始历史的估算：对"上一次请求已被压缩、条目上的实测用量低于阈值"的输入，仍判定需要压缩，不抖动（Step 1/3）。
 
 继承（`test-context-compression-inheritance.mjs`）：
@@ -207,7 +211,7 @@ packages/services/src/zcode-agent/context-compression-workspace-methods.ts
 - T-R5 — blocking: yes — 旧设置里 `memoryEnabled: true` 在设置加载后被归零（Step 5）。
 - T-R6 — blocking: yes — 快照与命令 schema 不再含 `ctx*`、`usage.magicContext`、`ctxCommand`；含 `usage.contextCompression`（Step 6/7）。
 - T-R7 — blocking: yes — 配置 RPC 读写往返一致，非法值被拒绝且不写盘（Step 4）。
-- T-R8 — blocking: yes — 界面设置表单的纯函数：表单 ↔ 配置映射、自动值显示、非法输入不写回（Step 7）。
+- T-R8 — blocking: yes — 界面设置表单的纯函数：表单 ↔ 配置映射（数值 + 单位）、换算后 token 数显示、非法输入不写回（Step 7）。
 - T-R9 — blocking: yes — 中英文文案键集合一致（Step 7）。
 - T-R10 — blocking: yes — 既有回归（History 工具、默认模型、子会话用量记账等）全部仍通过（Step 11）。
 
