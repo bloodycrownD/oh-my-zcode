@@ -269,6 +269,7 @@ function createForkIdentityMap(options: {
           }
         }
       }
+      if (part.type === "compaction") addTurn(part.compactBoundary?.turnId);
     }
   }
   for (const goal of options.goalSnapshots) {
@@ -1421,13 +1422,66 @@ export function resolveForkHistoryEndIndex(
   return endIndex;
 }
 
+function isActiveCompactionBoundaryMessage(message: MessageWithParts): boolean {
+  return message.parts.some(
+    (part) => part.type === "compaction" && (Boolean(part.compactBoundary) || !part.timelineStatus),
+  );
+}
+
+function isRealVisibleUserMessage(message: MessageWithParts): boolean {
+  return (
+    message.info.role === "user" &&
+    message.info.synthetic !== true &&
+    message.info.visibility !== "model-only" &&
+    !message.info.source &&
+    !message.info.summary &&
+    !isActiveCompactionBoundaryMessage(message)
+  );
+}
+
+function findCompactedForkParentUserMessage(
+  parentMessages: MessageWithParts[],
+  forkHistoryMessages: MessageWithParts[],
+  target: MessageWithParts | undefined,
+): MessageWithParts | undefined {
+  if (target?.info.role !== "assistant") {
+    return undefined;
+  }
+  const parentMessageId = target.info.parentID;
+  if (
+    !parentMessageId ||
+    forkHistoryMessages.some((message) => message.info.id === parentMessageId)
+  ) {
+    return undefined;
+  }
+  if (!forkHistoryMessages.some(isActiveCompactionBoundaryMessage)) {
+    return undefined;
+  }
+
+  const parentUserMessage = parentMessages.find((message) => message.info.id === parentMessageId);
+  return parentUserMessage && isRealVisibleUserMessage(parentUserMessage)
+    ? parentUserMessage
+    : undefined;
+}
+
 export function buildForkHistoryMessages(
   parentMessages: MessageWithParts[],
   forkSourceMessages: MessageWithParts[],
   targetIndex: number,
   forkHistoryEndIndex: number,
 ): MessageWithParts[] {
-  void parentMessages;
-  void targetIndex;
-  return forkSourceMessages.slice(0, forkHistoryEndIndex);
+  const forkHistoryMessages = forkSourceMessages.slice(0, forkHistoryEndIndex);
+  const compactedParentUserMessage = findCompactedForkParentUserMessage(
+    parentMessages,
+    forkHistoryMessages,
+    forkSourceMessages[targetIndex],
+  );
+  if (!compactedParentUserMessage) {
+    return forkHistoryMessages;
+  }
+
+  // compact 后 active branch 只剩 summary user + assistant，summary 会被 UI 过滤。
+  // fork 到该 assistant 时仍要把它 parentID 指向的真实用户输入放回 compact boundary 前，
+  // 这样历史可见气泡不丢，同时 resume 仍从最后一个 compact boundary 开始，不改变模型上下文。
+  return [compactedParentUserMessage, ...forkHistoryMessages];
 }

@@ -51,6 +51,8 @@ export function formatPartForContext(
       return formatToolPart(part, full);
     case "patch":
       return `Patch files: ${part.files.join(", ")}`;
+    case "compaction":
+      return part.timelineText ?? part.reason ?? null;
     case "retry":
       return `Retry ${part.attempt}: ${part.error.name}`;
     case "step-finish":

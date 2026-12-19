@@ -144,6 +144,10 @@ export async function resumeFromStore(
     workingDirectory: this.workingDirectory,
     workspaceRoot: this.workspaceRoot,
   });
+  const recoveredCompactTimelineCount = await this.recoverInterruptedCompactTimelines(
+    messages,
+    traceContext,
+  );
   // Step 12（IS7）：eager context 初始化已移除——MCP / 技能发现 / MEMORY.md 的成本从
   // 「打开会话」挪到「第一次真正需要 context 的入口」。`turn.ts` 在首次发轮前、
   // `ensureContextInitialized` **之后**过闸门补全量历史（init 会清空 entries）。
@@ -175,10 +179,19 @@ export async function resumeFromStore(
     rewindKeptMessageIds,
     rewindTargetMessageId,
   });
-  const latestAssistant = [...activeMessages]
+  // compact preserved segment 会把 compact 前消息插回 provider 上下文，
+  // 但它不是 compact 后时间线的 latest anchor，不能用于后续 compact parentID。
+  const timelineActiveMessages = activeSessionMessages(messages, {
+    branchCutAfterMessageId,
+    includeCompactPreservedSegment: false,
+    rewindCreatedMessageId,
+    rewindKeptMessageIds,
+    rewindTargetMessageId,
+  });
+  const latestAssistant = [...timelineActiveMessages]
     .reverse()
     .find((message) => message.info.role === "assistant");
-  this.latestConversationMessageId = getLatestActiveSessionMessageId(activeMessages);
+  this.latestConversationMessageId = getLatestActiveSessionMessageId(timelineActiveMessages);
   this.latestAssistantMessageId = latestAssistant?.info.id;
   this.latestAssistantTurnId = latestAssistant?.info.anchor?.turnId as TurnId | undefined;
   this.lastAssistantCompletedAtMs =
@@ -241,6 +254,7 @@ export async function resumeFromStore(
       interruptedToolCount: hydration.interruptedToolCount,
       messageCount: hydration.messageCount,
       partCount: hydration.partCount,
+      recoveredCompactTimelineCount,
       recoveredSteerInputCount,
       resumedTodoCount: resumedTodos.length,
       resumedTarget: resumedTarget?.status,
@@ -274,6 +288,7 @@ export async function resumeFromStore(
       hydrationMessageCount: hydration.messageCount,
       module: "core.runtime",
       persistedMessageCount: messages.length,
+      recoveredCompactTimelineCount,
       rewindCreatedMessageId,
       rewindKeptMessageCount: rewindKeptMessageIds?.length ?? 0,
       sessionId: this.sessionId,
@@ -294,6 +309,7 @@ export async function resumeFromStore(
       hydrationMessageCount: hydration.messageCount,
       module: "core.runtime",
       persistedMessageCount: messages.length,
+      recoveredCompactTimelineCount,
       rewindCreatedMessageId,
       rewindKeptMessageCount: rewindKeptMessageIds?.length ?? 0,
       rewindTargetMessageId,
@@ -317,6 +333,7 @@ export async function resumeFromStore(
     readFileStateRestoredCount: readFileStateHydration.restoredCount,
     readFileStateSkippedRangeReadCount: readFileStateHydration.skippedRangeReadCount,
     readFileStateSkippedUnreadableEditCount: readFileStateHydration.skippedUnreadableEditCount,
+    recoveredCompactTimelineCount,
     resumedTodoCount: resumedTodos.length,
     resumedTargetStatus: resumedTarget?.status,
     sessionId: this.sessionId,
@@ -326,7 +343,9 @@ export async function resumeFromStore(
   return {
     ...hydration,
     directory: session.directory,
-    persistedMessagesReloadRequired: false,
+    // 中断 compact 恢复会写回 timeline part；bootstrap 不能继续把恢复前
+    // messages 交给 V4，否则首帧会短暂复活 started/retrying 状态。
+    persistedMessagesReloadRequired: recoveredCompactTimelineCount > 0,
     readFileStateRestoredCount: readFileStateHydration.restoredCount,
     readFileStateSkippedRangeReadCount: readFileStateHydration.skippedRangeReadCount,
     readFileStateSkippedUnreadableEditCount: readFileStateHydration.skippedUnreadableEditCount,
@@ -401,7 +420,7 @@ export async function readSessionTodosForContext(
   try {
     return await this.sessionStore.readTodos({ sessionID: this.sessionId });
   } catch (error) {
-    // Todo state is continuity context. If the store cannot read it, resume can still
+    // Todo state is continuity context. If the store cannot read it, resume/compact can still
     // proceed from transcript history while surfacing the degradation in structured logs.
     this.logger?.warn("Failed to read session todos for context", {
       ...traceContextToLogContext(traceContext),

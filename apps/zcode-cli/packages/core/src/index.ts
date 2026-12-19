@@ -8,6 +8,9 @@ export * from "./agent/index.js";
 // Context Builder
 export * from "./context/index.js";
 
+// Compact helpers
+export * from "./compact/index.js";
+
 // Memory paths
 // 中文判定与 identity/desktop 段的语言判定同源，不另造第二把尺子。
 export { isChinesePromptLanguage } from "./context/prompt-copy-zh-cn.js";
@@ -167,8 +170,6 @@ export type {
   WorkspaceRewindResult,
   RuntimeFactory,
 } from "./runtime.js";
-// 通用旁路模型请求原语：沿同一条流消费路径判定 provider 提交的 content block。
-export { runSidecarModelRequest } from "./runtime/methods/sidecar-model-request.js";
 export type {
   RuntimeAttachmentEntry,
   RuntimeMessageEntry,

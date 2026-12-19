@@ -22,9 +22,7 @@ export function previewInput(value: string): string {
   return `${normalized.slice(0, TURN_STEER_INPUT_PREVIEW_CHARS)}...`;
 }
 
-export function findLatestUserMessageFromEnd(
-  messages: ModelInputMessage[],
-): number | undefined {
+export function findLatestUserMessageFromEnd(messages: ModelInputMessage[]): number | undefined {
   for (let index = messages.length - 1; index >= 0; index--) {
     if (messages[index]?.role === "user") {
       return messages.length - 1 - index;
@@ -52,9 +50,7 @@ export function cloneMessageForFork(
     sessionId: String(message.sessionID),
     messageId: String(message.id),
   };
-  const anchor = message.anchor
-    ? cloneMessageAnchorForFork(message.anchor, options)
-    : undefined;
+  const anchor = message.anchor ? cloneMessageAnchorForFork(message.anchor, options) : undefined;
   if (message.role === "user") {
     return {
       ...message,
@@ -90,11 +86,7 @@ function cloneMessageAnchorForFork(
     }
     return mapped ?? id;
   };
-  const mapIdentity = (
-    id: string,
-    map: Map<string, string> | undefined,
-    field: string,
-  ): string => {
+  const mapIdentity = (id: string, map: Map<string, string> | undefined, field: string): string => {
     const mapped = map?.get(id);
     if (!mapped && options.strictLocalReferences) {
       throw new Error(`Fork ${field} has no child-local identity: ${id}`);
@@ -126,11 +118,7 @@ function cloneMessageAnchorForFork(
     ...anchor,
     ...(anchor.turnId
       ? {
-          turnId: mapIdentity(
-            String(anchor.turnId),
-            options.turnIdMap,
-            "anchor turn",
-          ) as TurnId,
+          turnId: mapIdentity(String(anchor.turnId), options.turnIdMap, "anchor turn") as TurnId,
         }
       : {}),
     ...(anchor.productTurnId
@@ -151,10 +139,7 @@ function cloneMessageAnchorForFork(
       : {}),
     ...(anchor.boundaryMessageId
       ? {
-          boundaryMessageId: mapMessage(
-            anchor.boundaryMessageId,
-            "anchor boundaryMessageId",
-          ),
+          boundaryMessageId: mapMessage(anchor.boundaryMessageId, "anchor boundaryMessageId"),
         }
       : {}),
     ...(goalBoundary ? { goalBoundary } : {}),
@@ -228,6 +213,69 @@ export function clonePartForFork(
         cloned.originAnchorTurnId = cloned.anchorTurnId;
         delete cloned.anchorTurnId;
       }
+    }
+    if (cloned.timelineType === "context_compaction" && cloned.summaryMessageId) {
+      cloned.summaryMessageId = mapMessage(cloned.summaryMessageId, "timeline summaryMessageId");
+    }
+  }
+  // compaction 内部引用是 provider-context 语义（非 UI 落位）：可 remap 则换，
+  // 否则保留原值（保持既有语义，不引入破坏性变更）。
+  if (cloned.type === "compaction") {
+    if (cloned.summaryMessageId) {
+      cloned.summaryMessageId = mapMessage(cloned.summaryMessageId, "compaction summaryMessageId");
+    }
+    if (cloned.tail_start_id) {
+      cloned.tail_start_id = mapMessage(cloned.tail_start_id, "compaction tail_start_id");
+    }
+    if (cloned.compactBoundary) {
+      const boundary = cloned.compactBoundary;
+      cloned.compactBoundary = {
+        ...boundary,
+        ...(boundary.lastSummarizedMessageId
+          ? {
+              lastSummarizedMessageId: mapMessage(
+                boundary.lastSummarizedMessageId,
+                "compact boundary lastSummarizedMessageId",
+              ),
+            }
+          : {}),
+        summaryMessageIds: boundary.summaryMessageIds.map((id) =>
+          mapMessage(id, "compact boundary summaryMessageId"),
+        ),
+        ...(boundary.attachmentMessageIds
+          ? {
+              attachmentMessageIds: boundary.attachmentMessageIds.map((id) =>
+                mapMessage(id as MessageId, "compact boundary attachmentMessageId"),
+              ),
+            }
+          : {}),
+        ...(boundary.hookResultMessageIds
+          ? {
+              hookResultMessageIds: boundary.hookResultMessageIds.map((id) =>
+                mapMessage(id as MessageId, "compact boundary hookResultMessageId"),
+              ),
+            }
+          : {}),
+        ...(boundary.preservedSegment
+          ? {
+              preservedSegment: {
+                headMessageId: mapMessage(
+                  boundary.preservedSegment.headMessageId,
+                  "compact preserved headMessageId",
+                ),
+                anchorMessageId: mapMessage(
+                  boundary.preservedSegment.anchorMessageId,
+                  "compact preserved anchorMessageId",
+                ),
+                tailMessageId: mapMessage(
+                  boundary.preservedSegment.tailMessageId,
+                  "compact preserved tailMessageId",
+                ),
+              },
+            }
+          : {}),
+        ...(boundary.turnId ? { turnId: mapTurn(boundary.turnId, "compact boundary turnId") } : {}),
+      };
     }
   }
   if (cloned.type === "tool") {

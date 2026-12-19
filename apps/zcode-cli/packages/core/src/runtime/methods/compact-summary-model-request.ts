@@ -21,7 +21,7 @@ import {
 } from "../helpers/index.js";
 import type { RuntimeModelTextResult } from "../types.js";
 
-type SidecarModelRequest = {
+type CompactSummaryModelRequest = {
   abortSignal?: AbortSignal;
   maxOutputTokens?: number;
   messages: Parameters<Model["generateText"]>[0]["messages"];
@@ -34,24 +34,18 @@ type SidecarModelRequest = {
   refreshRuntimeHeadersBeforeAttempt?: ModelInvocationContext["refreshRuntimeHeadersBeforeAttempt"];
 };
 
-interface SidecarFinish {
+interface CompactSummaryFinish {
   finishReason: string;
   providerMetadata?: Record<string, unknown>;
   usage: ModelUsage;
 }
 
-interface SidecarStreamState {
+interface CompactSummaryStreamState {
   committedText: string;
-  // FORK（historian-output-diagnosis）：此前 reasoning 只在事件里被略过，结果对象
-  // 不带任何推理内容。historian 在 text 为空时用 reasoning 区分「推理耗尽输出预算」
-  // 与「模型真的没有输出」，丢掉它会把前一种情况误报成空输出、重试也永远救不回来。
-  committedReasoning: string;
-  currentReasoningBlockId?: string;
   committedContentBlock: boolean;
   currentTextBlockId?: string;
-  finish?: SidecarFinish;
+  finish?: CompactSummaryFinish;
   pendingTextById: Map<string | undefined, string>;
-  pendingReasoningById: Map<string | undefined, string>;
   providerContentBlockTypes: Map<number, string>;
   providerMessageProtocolObserved: boolean;
   providerResponseStarted: boolean;
@@ -61,13 +55,13 @@ interface SidecarStreamState {
   toolCalls: ModelToolCall[];
 }
 
-interface RunSidecarModelRequestInput {
+interface RunCompactSummaryModelRequestInput {
   logger?: Logger;
   model: Model;
-  request: SidecarModelRequest;
+  request: CompactSummaryModelRequest;
 }
 
-const SIDECAR_SETUP_ERROR_CODES = new Set<string>([
+const COMPACT_SUMMARY_SETUP_ERROR_CODES = new Set<string>([
   ModelErrorCode.InvalidModelSelection,
   ModelErrorCode.ModelConfigMissing,
   ModelErrorCode.ProviderNotFound,
@@ -76,51 +70,47 @@ const SIDECAR_SETUP_ERROR_CODES = new Set<string>([
   ModelErrorCode.InvalidModelRequest,
 ]);
 
-export async function runSidecarModelRequest(
-  input: RunSidecarModelRequestInput,
+export async function runCompactSummaryModelRequest(
+  input: RunCompactSummaryModelRequestInput,
 ): Promise<RuntimeModelTextResult> {
-  const state = createSidecarStreamState();
+  const state = createCompactSummaryStreamState();
 
   try {
-    for await (const event of sidecarModelStream(input, input.request)) {
-      applySidecarStreamEvent(state, event, input);
+    for await (const event of compactModelStream(input, input.request)) {
+      applyCompactSummaryStreamEvent(state, event, input);
     }
 
     if (!state.finish) {
-      throw new Error("Sidecar stream ended before finish");
+      throw new Error("Compact summary stream ended before finish");
     }
     if (
       (state.providerMessageProtocolObserved && !state.providerResponseStarted) ||
-      (!state.committedContentBlock && !hasSidecarStopReason(state))
+      (!state.committedContentBlock && !hasCompactSummaryStopReason(state))
     ) {
       // AI SDK 会为空 SSE 合成 finish(other)，也会吞掉 message_delta 的真实 stop reason；
       // 只有观察到 response start，且 block stop / truthy stop reason 至少一个成立时才接受该流。
-      throw new Error("Sidecar stream ended without a complete provider response");
+      throw new Error("Compact summary stream ended without a complete provider response");
     }
   } catch (error) {
-    return handleSidecarStreamFailure(input, state, error);
+    return handleCompactSummaryStreamFailure(input, state, error);
   }
 
-  return sidecarStreamResult(state, state.finish);
+  return compactSummaryStreamResult(state, state.finish);
 }
 
-function applySidecarStreamEvent(
-  state: SidecarStreamState,
+function applyCompactSummaryStreamEvent(
+  state: CompactSummaryStreamState,
   event: ModelStreamEvent,
-  input: RunSidecarModelRequestInput,
+  input: RunCompactSummaryModelRequestInput,
 ): void {
   switch (event.type) {
     case "start":
+    case "reasoning_start":
     case "tool_input_start":
       return;
 
-    case "reasoning_start":
-      state.currentReasoningBlockId = event.id;
-      state.pendingReasoningById.set(event.id, "");
-      return;
-
     case "compact_stream_boundary":
-      applySidecarProviderBoundary(state, event);
+      applyCompactProviderBoundary(state, event);
       return;
 
     case "text_start":
@@ -153,26 +143,11 @@ function applySidecarStreamEvent(
       commitNormalizedContentBlock(state);
       return;
 
-    case "reasoning_delta": {
+    case "reasoning_delta":
       state.sawDelta = true;
-      const reasoningBlockId = event.id ?? state.currentReasoningBlockId;
-      state.pendingReasoningById.set(
-        reasoningBlockId,
-        (state.pendingReasoningById.get(reasoningBlockId) ?? "") + event.text,
-      );
       return;
-    }
 
     case "reasoning_end":
-      state.committedReasoning +=
-        state.pendingReasoningById.get(event.id) ??
-        state.pendingReasoningById.get(undefined) ??
-        "";
-      state.pendingReasoningById.delete(event.id);
-      state.pendingReasoningById.delete(undefined);
-      if (state.currentReasoningBlockId === event.id) {
-        state.currentReasoningBlockId = undefined;
-      }
       commitNormalizedContentBlock(state);
       return;
 
@@ -188,7 +163,7 @@ function applySidecarStreamEvent(
         normalizeModelToolCallsForRuntime([event.toolCall], {
           logger: input.logger,
           model: modelSelection(input.model),
-          source: "sidecarStreamText",
+          source: "compactStreamText",
           traceContext: input.request.traceContext,
         }) ?? [];
       if (!toolCall || state.toolCallIds.has(toolCall.id)) return;
@@ -212,8 +187,8 @@ function applySidecarStreamEvent(
   }
 }
 
-function applySidecarProviderBoundary(
-  state: SidecarStreamState,
+function applyCompactProviderBoundary(
+  state: CompactSummaryStreamState,
   event: Extract<ModelStreamEvent, { type: "compact_stream_boundary" }>,
 ): void {
   if (event.boundary === "inferred_content_block_stop") {
@@ -238,7 +213,7 @@ function applySidecarProviderBoundary(
 
     case "provider_content_block_start":
       if (event.index === null || event.blockType === null) {
-        throw new Error("Invalid sidecar provider content block start");
+        throw new Error("Invalid compact provider content block start");
       }
       state.providerContentBlockTypes.set(event.index, event.blockType);
       return;
@@ -250,7 +225,7 @@ function applySidecarProviderBoundary(
         blockType === undefined ||
         !isProviderContentBlockDeltaCompatible(blockType, event.deltaType)
       ) {
-        throw new Error("Invalid sidecar provider content block delta");
+        throw new Error("Invalid compact provider content block delta");
       }
       return;
     }
@@ -263,35 +238,35 @@ function applySidecarProviderBoundary(
       ) {
         // content_block_stop 必须先有 message_start 和同 index block start；orphan stop
         // 立即失败；统一 IteratorClose 会释放 provider reader，fallback gate 再按既有 commit 决定能否重放。
-        throw new Error("Invalid sidecar provider content block stop");
+        throw new Error("Invalid compact provider content block stop");
       }
       state.committedContentBlock = true;
       return;
   }
 }
 
-async function handleSidecarStreamFailure(
-  input: RunSidecarModelRequestInput,
-  state: SidecarStreamState,
+async function handleCompactSummaryStreamFailure(
+  input: RunCompactSummaryModelRequestInput,
+  state: CompactSummaryStreamState,
   error: unknown,
 ): Promise<RuntimeModelTextResult> {
   if (
     isTurnCancellationError(error, input.request.abortSignal) ||
     isModelContextExceededError(error) ||
     isModelMediaTooLargeError(error) ||
-    isSidecarSetupFailure(error) ||
+    isCompactSummarySetupFailure(error) ||
     state.committedContentBlock
   ) {
     throw error;
   }
   const normalizedError = error instanceof Error ? error : normalizeStreamError(error);
 
-  // sidecar 的 stream delta 从未进入 session/UI，在 content block
+  // compact summary 的 stream delta 从未进入 session/UI，在 content block
   // 提交前可以安全丢弃并改走 non-stream；这与普通主请求的可见 streaming 恢复边界不同。
-  input.logger?.warn("Sidecar stream failed; falling back to non-streaming", {
+  input.logger?.warn("Compact summary stream failed; falling back to non-streaming", {
     ...traceContextToLogContext(input.request.traceContext),
     errorMessage: normalizedError.message,
-    event: "sidecar.stream_to_non_stream_fallback",
+    event: "compact.summary.stream_to_non_stream_fallback",
     model: `${input.model.providerId}/${input.model.modelId}`,
     module: "core.runtime",
     observedPartialOutput: state.sawDelta,
@@ -302,16 +277,16 @@ async function handleSidecarStreamFailure(
   );
 }
 
-function sidecarModelStream(
-  input: RunSidecarModelRequestInput,
-  request: SidecarModelRequest,
+function compactModelStream(
+  input: RunCompactSummaryModelRequestInput,
+  request: CompactSummaryModelRequest,
 ): AsyncIterable<ModelStreamEvent> {
   return runWithModelInvocationContext(invocationContext(request), () =>
     input.model.streamText(cleanRequest(request)),
   );
 }
 
-function cleanRequest(request: SidecarModelRequest) {
+function cleanRequest(request: CompactSummaryModelRequest) {
   return {
     messages: request.messages,
     tools: request.tools,
@@ -322,7 +297,7 @@ function cleanRequest(request: SidecarModelRequest) {
   };
 }
 
-function invocationContext(request: SidecarModelRequest) {
+function invocationContext(request: CompactSummaryModelRequest) {
   return {
     metadata: request.metadata,
     modelRequestSessionType: request.modelRequestSessionType,
@@ -333,7 +308,7 @@ function invocationContext(request: SidecarModelRequest) {
   };
 }
 
-function isSidecarSetupFailure(error: unknown): boolean {
+function isCompactSummarySetupFailure(error: unknown): boolean {
   const errorRecord = asRecord(error);
   const context = asRecord(errorRecord?.context);
   const streamFailurePhase = context?.streamFailurePhase;
@@ -342,13 +317,12 @@ function isSidecarSetupFailure(error: unknown): boolean {
   }
 
   if (streamFailurePhase === "request_setup") {
-
     // 其他同步 setup 或明确 HTTP 拒绝属于原请求错误，不能用第二种 transport 掩盖。
     return context?.httpResponseStatus !== 404;
   }
 
   return (
-    typeof errorRecord?.code === "string" && SIDECAR_SETUP_ERROR_CODES.has(errorRecord.code)
+    typeof errorRecord?.code === "string" && COMPACT_SUMMARY_SETUP_ERROR_CODES.has(errorRecord.code)
   );
 }
 
@@ -358,18 +332,14 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-function sidecarStreamResult(
-  state: SidecarStreamState,
-  finish: SidecarFinish,
+function compactSummaryStreamResult(
+  state: CompactSummaryStreamState,
+  finish: CompactSummaryFinish,
 ): RuntimeModelTextResult {
   return {
     finishReason: finish.finishReason,
     providerMetadata: finish.providerMetadata,
     text: state.committedText,
-    reasoning:
-      state.committedReasoning.length > 0
-        ? [{ type: "reasoning", text: state.committedReasoning }]
-        : undefined,
     toolCalls: state.toolCalls.length > 0 ? state.toolCalls : undefined,
     usage: finish.usage,
   };
@@ -379,7 +349,7 @@ function modelSelection(model: Model) {
   return { providerId: model.providerId, modelId: model.modelId };
 }
 
-function commitNormalizedContentBlock(state: SidecarStreamState): void {
+function commitNormalizedContentBlock(state: CompactSummaryStreamState): void {
   // 无 raw message-block provenance 的 provider 继续使用 AI SDK normalized end 推断；
   // 一旦观察到该 provenance，只有 provider content_block_stop 可以固化 commit。
   if (!state.providerMessageProtocolObserved) {
@@ -387,7 +357,7 @@ function commitNormalizedContentBlock(state: SidecarStreamState): void {
   }
 }
 
-function hasSidecarStopReason(state: SidecarStreamState): boolean {
+function hasCompactSummaryStopReason(state: CompactSummaryStreamState): boolean {
   if (state.providerMessageProtocolObserved) {
     return state.providerStopReasonPresent;
   }
@@ -419,13 +389,11 @@ function isProviderContentBlockDeltaCompatible(
   }
 }
 
-function createSidecarStreamState(): SidecarStreamState {
+function createCompactSummaryStreamState(): CompactSummaryStreamState {
   return {
     committedText: "",
-    committedReasoning: "",
     committedContentBlock: false,
     pendingTextById: new Map(),
-    pendingReasoningById: new Map(),
     providerContentBlockTypes: new Map(),
     providerMessageProtocolObserved: false,
     providerResponseStarted: false,

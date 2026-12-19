@@ -449,6 +449,7 @@ function firstInlineGuideIndex(activeTurn: ActiveTurnSteeringState): number {
   return activeTurn.pendingInputs.findIndex(
     (pendingInput) =>
       pendingInput.commandKind !== "sendGoalCommand" &&
+      pendingInput.commandKind !== "compact" &&
       pendingInputDelivery(pendingInput) === "guide",
   );
 }
@@ -465,6 +466,7 @@ export function hasInlineGuidePendingInput(
     !this.queueExternalDrainActive &&
     !this.pendingInputReservations.has(pendingInput?.id ?? "") &&
     pendingInput?.commandKind !== "sendGoalCommand" &&
+    pendingInput?.commandKind !== "compact" &&
     pendingInputDelivery(pendingInput) === "guide"
   );
 }
@@ -1123,7 +1125,9 @@ export async function setPendingInputDelivery(
       {
         pendingInputId: options.pendingInputId,
         requestedDelivery:
-          pendingInput.intent?.requestedDelivery ?? pendingInput.intent?.admittedDelivery ?? "queue",
+          pendingInput.intent?.requestedDelivery ??
+          pendingInput.intent?.admittedDelivery ??
+          "queue",
         admittedDelivery: "queue",
         targetTurnId: activeTurn.turnId,
         ...(pendingInput.intent

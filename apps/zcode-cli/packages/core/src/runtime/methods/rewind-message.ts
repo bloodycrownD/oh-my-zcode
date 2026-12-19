@@ -336,6 +336,7 @@ async function rewindWorkspaceToCheckpoints(
       strategy: evaluation.strategy,
       targetMessageId: options.targetMessageId,
       targetCheckpointId: baselineCheckpoint.checkpointId,
+      compactBoundaryId: evaluation.compactBoundaryId,
       restoredSnapshotRef: baselineCheckpoint.snapshotRef,
       createdMessageId,
       reason: evaluation.reason,
@@ -575,9 +576,13 @@ async function applyConversationRewindPlan(
   this.runtimeTaskRegistry.setActiveBranchGeneration?.(branchGeneration);
   // 被裁轮次的任务已经在上一步停过；此刻仍 running 的任务都属于保留分支，必须重盖代际，
   // 否则它们后续的 completion / escalation 通知会被 stale-branch fence 静默丢弃。
-  const rebasedTaskCount = rebaseRuntimeTasksOntoBranch(this.runtimeTaskRegistry, branchGeneration, {
-    fencedTurnIds: new Set(removedTurnIds),
-  });
+  const rebasedTaskCount = rebaseRuntimeTasksOntoBranch(
+    this.runtimeTaskRegistry,
+    branchGeneration,
+    {
+      fencedTurnIds: new Set(removedTurnIds),
+    },
+  );
   if (rebasedTaskCount > 0) {
     this.logger?.info("Rebased running background tasks onto the rewound branch", {
       ...traceContextToLogContext(options.traceContext),
@@ -603,6 +608,7 @@ async function applyConversationRewindPlan(
       scope: RewindScope.Conversation,
       strategy: evaluation.strategy,
       targetMessageId: options.targetMessageId,
+      compactBoundaryId: evaluation.compactBoundaryId,
       branchCutAfterMessageId,
       branchGeneration,
       reason: evaluation.reason,
@@ -721,6 +727,7 @@ async function rebuildConversationDerivedState(
   const activeMessages = activeSessionMessages(options.persistedMessages, branchOptions);
   const timelineActiveMessages = activeSessionMessages(options.persistedMessages, {
     ...branchOptions,
+    includeCompactPreservedSegment: false,
   });
   const latestAssistant = [...timelineActiveMessages]
     .reverse()
@@ -741,6 +748,7 @@ async function rebuildConversationDerivedState(
     (message) => message.info.role === "user" && !message.info.summary,
   ).length;
   this.currentTurnFileChanges = new Map();
+  this.autoCompactConsecutiveFailures = 0;
 }
 
 function isRewindableUserPrompt(message: MessageWithParts): boolean {
