@@ -160,12 +160,12 @@ packages/ui/src/settings/ContextCompressionSettingsSection.tsx
 - Step 5 — phase-align — blocking: yes — qa: auto：删除旁路模型请求及其测试；记忆开关归零改写为正式约定；零残留门禁追加断言。
 - Step 6 — phase-align — blocking: yes — qa: auto：全量门禁 + 上游压缩端到端测试 + 隔离桌面实例验证（分隔行、`/compact`、超长恢复）。
 
-**阶段三：程序化压缩改造**（在 Step 6 通过后，先补全 3.2 的设计再动手）
+**阶段三：程序化压缩改造**（Step 6 已于 2026-12-19 通过：隔离桌面实例验证通过，`release-clean` 分支已推送）
 
-- Step 7 — phase-design — blocking: yes — qa: user：补全 3.2 待定项并更新本 spec。
-- Step 8 — phase-core — blocking: yes — qa: auto：实现程序化压缩模块与纯函数测试；接入触发点；关闭摘要式自动压缩；`/compact` 与超长恢复改走程序化路径。
+- Step 7 — phase-design — blocking: yes — qa: user：补全 3.2 待定项并更新本 spec。（已完成，见 3.2 定稿记录）
+- Step 8 — phase-core — blocking: yes — qa: auto：读透上游微压缩、提示过长恢复、`/compact` 三条链路；在微压缩上实现第一级（截断到上限、覆盖输入、按回合保护）与第二级（请求侧截掉最早回合）；两条提示；固定开销超限报错；移除摘要式压缩路径；`/compact` 与超长恢复改走程序化路径；空闲触发时长可配。
 - Step 9 — phase-config — blocking: yes — qa: auto：`contextCompression` 配置域（类型、校验、默认值、写盘）；读写 RPC、services 方法、协议 schema。
-- Step 10 — phase-ui — blocking: yes — qa: auto：设置页分区（两个阈值各一个数值框加单位下拉、另两个数值字段）；用量面板；中英文文案。
+- Step 10 — phase-ui — blocking: yes — qa: auto：设置页分区（两个阈值各一个数值框加单位下拉；保护区回合数、单字段字符上限、闲置分钟数三个数值字段）；用量面板显示两个阈值与本次请求的压缩/截断状态；中英文文案。
 - Step 11 — phase-gates — blocking: yes — qa: auto：全量门禁；改写受行为变更影响的上游测试。
 - Step 12 — phase-realdevice — blocking: no — qa: manual_user：隔离桌面实例验收：长会话触发两级压缩与提示、`/compact`、超长恢复、子代理与工作流子会话的请求里出现压缩痕迹、设置页读写、旧会话的 `§N§` 仍被正常剥离。
 - Step 13 — phase-release — blocking: no — qa: manual_user：用户验收后决定合入 `main` 与发版。
@@ -196,8 +196,13 @@ packages/ui/src/settings/ContextCompressionSettingsSection.tsx
 - T-C8 — blocking: yes — 幂等：同一输入两次结果逐项相等；输入条目未被修改。
 - T-C9 — blocking: yes — 回合切分：连续多条工具结果归属同一回合；附件与提醒条目归属所在位置。
 - T-C10 — blocking: yes — 配置校验：两种单位换算、混用比较、越界拒绝。
-- T-C11 — blocking: yes — 触发判定基于原始历史估算，压缩后不抖动。
-- T-C12 — blocking: yes — 摘要式自动压缩默认不发生：任何情况下都没有为压缩而发起的模型请求。
+- T-C11 — blocking: yes — 触发判定基于当前运行历史的本地估算；第一级写回后下一轮判定为不触发，不抖动。
+- T-C12 — blocking: yes — 摘要式压缩不存在：任何情况下都没有为压缩而发起的模型请求。
+- T-C13 — blocking: yes — 空闲触发：闲置满 `idleMinutes` 触发第一级；`idleMinutes = 0` 时只有占用能触发。
+- T-C14 — blocking: yes — 手动触发：`/compact` 不看压缩阈值执行第一级并产生分隔行事件；第一级后低于初始阈值时不执行第二级。
+- T-C15 — blocking: yes — 固定开销超限：系统提示词加工具定义超过初始阈值时本轮失败并给出「初始阈值过小 或 MCP 工具配置过多」，不发起模型请求。
+- T-C16 — blocking: yes — 提示过长恢复：报错后先第一级、再第二级、再截到只剩保护区逐级重试；全部失败才报错。
+- T-C17 — blocking: yes — 写回边界：第一级后运行历史已截断；第二级后运行历史条数不变；会话库里的原始条目两级后都不变。
 - T-I1 — blocking: yes — 子代理运行时配置含 `contextCompression` 且与父会话相同。
 - T-I2 — blocking: yes — 脚本工作流子运行时与旧版工作流子运行时同样继承。
 - T-I3 — blocking: yes — 对子运行时构造出的请求做端到端转换，压缩痕迹出现在子运行时自己的请求里。
@@ -216,7 +221,7 @@ packages/ui/src/settings/ContextCompressionSettingsSection.tsx
 4. **阶段二结束时分支会做摘要式自动压缩**：与用户意图不符，但不发布；阶段三关闭。若阶段三迟迟不做，beta 分支不可当日常版本。
 5. **估算偏差**：略超可接受；阈值可配；用量面板显示估算占用与阈值。
 6. **截断丢上下文**：提示消息指引用 History 找回；保护区默认 3 回合。工作流 actor 没有 History，文案如实说明不可恢复。
-7. **持久化标记与现算截断的关系未定**（3.2）：阶段三动手前必须定稿，否则界面与回退行为可能不一致。
+7. **第一级写回运行历史**：截断后的工具内容在本次进程内不再恢复；重启后从会话库重建时又是原文、再按阈值重新截断。History 始终能读到原文。第二级不写回，回退与编辑重发不受影响。
 8. **上游同步**：恢复原生压缩后，上游包里的永久差异显著减少；剩余差异（History、默认模型等）照旧由 `UPSTREAM-SYNC.md` 指导。
 9. **回滚**：所有工作在 `beta/context-compression`，`main` 不受影响；用户目录下的旧 magic-context 数据文件全程不删。
 10. **运行中的会话不热更新阈值**：首版接受，设置页文案如实说明。
