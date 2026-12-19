@@ -12,26 +12,30 @@ import {
 import type {
   CompactBoundaryPayload,
   MessageId,
+  MessageWithParts,
   Model,
   SessionEvent,
   TraceContext,
 } from "../deps.js";
+import { hydrateMessageHistoryFromSession } from "../../agent/session-history-hydrator.js";
 import {
   createRuntimeUserEntry,
   legacySyntheticRuntimeMetadata,
   type RuntimeMessageEntry,
 } from "../../agent/message-history.js";
 import { buildManualCompactBoundary } from "../../compact/manual.js";
+import { groupByAssistantStartedRounds } from "../../compact/rounds.js";
 import { resolveContextCompression } from "../../compact/context-compression-policy.js";
 import {
   CONTEXT_COMPRESSION_TRUNCATED_NOTICE,
   CONTEXT_COMPRESSION_TRUNCATED_NOTICE_WITHOUT_HISTORY,
   dropOldestTurnsForRequest,
   estimateEntryTokenCounts,
-  findTurnStartIndexes,
   insertTruncatedNotice,
 } from "../../compact/drop-oldest-turns.js";
-import { selectPersistedCompactTail } from "../helpers/compact-preservation.js";
+import { isCompactPreservableSessionMessage } from "../../agent/compact-session.js";
+import { activeSessionMessages } from "../../agent/session-history-hydrator.js";
+import { rebuildContextPrefix } from "./context-refresh.js";
 import { preserveCanonicalContextPrefix } from "./turn-output-token-continuation.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 
@@ -56,14 +60,18 @@ export interface CompactTruncationOptions {
   compactReason: CompactReason;
   /** 不看初始阈值，把保护区之外的回合全部截掉（提示过长恢复的第二次尝试）。 */
   dropAllRemovable?: boolean;
-  /** 只在传入的条目上截断并返回结果，不改运行历史与存储（没有会话存储时也会如此）。 */
+  /** 只在传入的条目上截断并返回结果，不改运行历史与存储。 */
   writeBack?: boolean;
 }
 
 /**
- * 第二级程序化压缩：占用超过初始阈值时，把最早的回合从运行历史里整回合拿掉，
- * 立即生效。存储里的原始消息一条不删；在会话里写一条「截断边界」（沿用上游压缩边界的
- * 持久化与冷恢复路径），冷启动后历史从边界处开始，前面只保留没被截掉的最近回合。
+ * 第二级程序化压缩：占用超过初始阈值时，把最早的回合整回合拿掉，立即生效。
+ *
+ * 以持久化的会话消息为准决定留哪些：先在会话里写一条「截断边界」（沿用上游压缩边界的
+ * 持久化与冷恢复路径，正文是「消息被截断…」提示），再按冷恢复同样的方式从会话库重建
+ * 运行历史。这样重启前后模型看到的历史一致——此前按运行时条目截、边界却按持久化消息
+ * 选保留段，两边对不上，重启后保留的上下文比压缩时少得多。
+ * 存储里的原始消息一条不删，History 工具读到的始终是原文。
  */
 export async function truncateOldestTurns(
   runtime: AgentRuntimeInternal,
@@ -76,55 +84,77 @@ export async function truncateOldestTurns(
   const useMidConversationSystem =
     runtime.config.midConversationSystem?.mode === "force" ||
     options.model.properties.supportsMidConversationSystem;
-  const drop = dropOldestTurnsForRequest({
+  const hasHistoryTool = runtime.getTools(options.model).some((tool) => tool.name === "History");
+  const noticeText = hasHistoryTool
+    ? CONTEXT_COMPRESSION_TRUNCATED_NOTICE
+    : CONTEXT_COMPRESSION_TRUNCATED_NOTICE_WITHOUT_HISTORY;
+  const requestDrop = dropOldestTurnsForRequest({
     entries: options.entries,
     baselineTokens: compression.baselineTokens,
     protectedTurns: compression.policy.protectedTurns,
     useMidConversationSystem,
     dropAllRemovable: options.dropAllRemovable,
   });
-  const hasHistoryTool = runtime.getTools(options.model).some((tool) => tool.name === "History");
-  const noticeText = hasHistoryTool
-    ? CONTEXT_COMPRESSION_TRUNCATED_NOTICE
-    : CONTEXT_COMPRESSION_TRUNCATED_NOTICE_WITHOUT_HISTORY;
-  const unchanged: CompactTruncationOutcome = {
-    applied: false,
-    entries: options.entries,
-    droppedTurnCount: 0,
-    droppedEntryCount: 0,
-    preTokenCount: drop.preTokenCount,
-    postTokenCount: drop.preTokenCount,
-    noticeText,
-  };
-  if (drop.droppedTurnCount === 0) return unchanged;
-
-  const noticeEntry = createRuntimeUserEntry(noticeText, legacySyntheticRuntimeMetadata());
-  const entries = insertTruncatedNotice(drop.entries, noticeEntry);
-  const outcome: CompactTruncationOutcome = {
-    applied: true,
-    entries,
-    droppedTurnCount: drop.droppedTurnCount,
-    droppedEntryCount: drop.droppedEntryCount,
-    preTokenCount: drop.preTokenCount,
-    postTokenCount: estimateEntryTokenCounts(entries, useMidConversationSystem).reduce(
+  const preTokenCount = requestDrop.preTokenCount;
+  const estimate = (entries: readonly RuntimeMessageEntry[]) =>
+    estimateEntryTokenCounts(entries, useMidConversationSystem).reduce(
       (total, count) => total + count,
       0,
-    ),
-    noticeText,
-  };
-  if (options.writeBack === false) return outcome;
+    );
+
+  const persisted =
+    options.writeBack === false
+      ? undefined
+      : await loadPersistedCut(runtime, {
+          baselineTokens: compression.baselineTokens,
+          minRounds: compression.policy.protectedTurns,
+          dropAll: options.dropAllRemovable === true,
+        });
+  if (!persisted) {
+    // 没有会话存储（或会话带分支回退记录）时退回只动运行时条目：本次进程内生效，不落边界。
+    if (requestDrop.droppedTurnCount === 0)
+      return notApplied(options.entries, preTokenCount, noticeText);
+    const entries = insertTruncatedNotice(
+      requestDrop.entries,
+      createRuntimeUserEntry(noticeText, legacySyntheticRuntimeMetadata()),
+    );
+    if (options.writeBack !== false) {
+      runtime.messageHistory.replaceMessages(
+        preserveCanonicalContextPrefix(
+          runtime.messageHistory.borrowReadOnlyRuntimeEntries(),
+          entries,
+        ),
+      );
+      runtime.readFileState.clear();
+    }
+    return {
+      applied: true,
+      entries,
+      droppedTurnCount: requestDrop.droppedTurnCount,
+      droppedEntryCount: requestDrop.droppedEntryCount,
+      preTokenCount,
+      postTokenCount: estimate(entries),
+      noticeText,
+    };
+  }
+  if (persisted.kept.length === 0 || persisted.droppedMessageCount === 0) {
+    return notApplied(options.entries, preTokenCount, noticeText);
+  }
 
   const summaryMessageId = createMessageId();
-  outcome.summaryMessageId = summaryMessageId;
-  const boundary = await buildTruncationBoundary(runtime, {
-    droppedTurnCount: drop.droppedTurnCount,
-    droppedEntryCount: drop.droppedEntryCount,
-    model: options.model,
-    options,
-    postTokenCount: outcome.postTokenCount,
-    preTokenCount: drop.preTokenCount,
+  const keptHeadIndex = persisted.active.indexOf(persisted.kept[0]!);
+  const boundary = buildManualCompactBoundary({
+    boundaryId: createCompactBoundaryId(),
+    compactReason: options.compactReason,
+    lastSummarizedMessageId: persisted.active[keptHeadIndex - 1]?.info.id,
+    phase: options.phase,
+    postCompactTokenCount: 0,
+    preCompactTokenCount: preTokenCount,
+    summarizedMessageCount: persisted.droppedMessageCount,
     summaryMessageId,
-    totalTurnCount: findTurnStartIndexes(options.entries).length,
+    traceContext: options.traceContext,
+    trigger: options.trigger,
+    ...preservedSegmentFor(persisted.kept, summaryMessageId),
   });
   await persistTruncationBoundary(runtime, {
     boundary,
@@ -133,7 +163,6 @@ export async function truncateOldestTurns(
     summaryMessageId,
     traceContext: options.traceContext,
   });
-
   const boundaryEvent = runtime.createEvent(
     SessionEventType.CompactBoundary,
     boundary,
@@ -141,63 +170,130 @@ export async function truncateOldestTurns(
   );
   await runtime.appendEvent(boundaryEvent, options.traceContext);
   options.events.push(boundaryEvent);
-  runtime.messageHistory.replaceMessages(
-    preserveCanonicalContextPrefix(runtime.messageHistory.borrowReadOnlyRuntimeEntries(), entries),
-  );
+
+  // 与冷恢复同一条路径重建：边界提示 + 保留段 + 之后的消息。
+  runtime.messageHistory.reset();
+  const messages = (await runtime.sessionStore!.messages({ sessionID: runtime.sessionId })) ?? [];
+  await hydrateMessageHistoryFromSession({
+    artifactStore: runtime.artifactStore,
+    history: runtime.messageHistory,
+    messages,
+  });
+  runtime.clearDeferredHistoryHydration();
+  rebuildContextPrefix(runtime);
   runtime.latestConversationMessageId = summaryMessageId;
   runtime.readFileState.clear();
+  const entries = runtime.messageHistory.borrowReadOnlyRuntimeEntries();
+  const postTokenCount = estimate(entries);
   runtime.logger?.info("Oldest turns truncated", {
     ...traceContextToLogContext(options.traceContext),
-    droppedEntryCount: outcome.droppedEntryCount,
-    droppedTurnCount: outcome.droppedTurnCount,
+    droppedMessageCount: persisted.droppedMessageCount,
     event: "compact.truncate.applied",
+    keptMessageCount: persisted.kept.length,
     module: "core.runtime",
-    postTokenCount: outcome.postTokenCount,
-    preTokenCount: outcome.preTokenCount,
+    postTokenCount,
+    preTokenCount,
     trigger: options.trigger,
   });
-  return outcome;
+  return {
+    applied: true,
+    entries,
+    droppedTurnCount: Math.max(1, requestDrop.droppedTurnCount),
+    droppedEntryCount: persisted.droppedMessageCount,
+    preTokenCount,
+    postTokenCount,
+    summaryMessageId,
+    noticeText,
+  };
 }
 
-async function buildTruncationBoundary(
+function notApplied(
+  entries: readonly RuntimeMessageEntry[],
+  preTokenCount: number,
+  noticeText: string,
+): CompactTruncationOutcome {
+  return {
+    applied: false,
+    entries,
+    droppedTurnCount: 0,
+    droppedEntryCount: 0,
+    preTokenCount,
+    postTokenCount: preTokenCount,
+    noticeText,
+  };
+}
+
+interface PersistedCut {
+  active: MessageWithParts[];
+  kept: MessageWithParts[];
+  droppedMessageCount: number;
+}
+
+/**
+ * 在持久化的活跃消息里，从最新一轮往前收，直到装满初始阈值；至少留 minRounds 轮
+ * （保护区）。dropAll 时只留保护区。返回 undefined 表示这次不能按持久化消息截。
+ */
+async function loadPersistedCut(
   runtime: AgentRuntimeInternal,
-  input: {
-    droppedEntryCount: number;
-    droppedTurnCount: number;
-    model: Model;
-    options: CompactTruncationOptions;
-    postTokenCount: number;
-    preTokenCount: number;
-    summaryMessageId: MessageId;
-    totalTurnCount: number;
-  },
-): Promise<CompactBoundaryPayload> {
-  const { options } = input;
-  const preservation = runtime.sessionStore
-    ? await selectPersistedCompactTail({
-        sessionStore: runtime.sessionStore,
-        sessionId: runtime.sessionId,
-        summaryMessageId: input.summaryMessageId,
-        groupsPreserved: Math.max(0, input.totalTurnCount - input.droppedTurnCount),
-      })
-    : { keptMessageCount: 0 };
-  return buildManualCompactBoundary({
-    boundaryId: createCompactBoundaryId(),
-    compactReason: options.compactReason,
-    lastSummarizedMessageId: runtime.latestConversationMessageId,
-    phase: options.phase,
-    postCompactTokenCount: input.postTokenCount,
-    preCompactTokenCount: input.preTokenCount,
-    summarizedMessageCount: input.droppedEntryCount,
-    summaryMessageId: input.summaryMessageId,
-    traceContext: options.traceContext,
-    trigger: options.trigger,
-    truePostCompactTokenCount: input.postTokenCount,
-    ...(preservation.keptMessageCount > 0
-      ? { keptMessageCount: preservation.keptMessageCount }
-      : {}),
-    ...(preservation.preservedSegment ? { preservedSegment: preservation.preservedSegment } : {}),
-  });
+  limits: { baselineTokens: number; minRounds: number; dropAll: boolean },
+): Promise<PersistedCut | undefined> {
+  if (!runtime.sessionStore) return undefined;
+  const [session, messages] = await Promise.all([
+    runtime.sessionStore.getSession(runtime.sessionId),
+    runtime.sessionStore.messages({ sessionID: runtime.sessionId }),
+  ]);
+  // 带分支回退记录的会话，保留段与分支的交互没有验证过，先不动它的历史。
+  if (session?.revert) return undefined;
+  const active = activeSessionMessages(messages ?? []).filter(isCompactPreservableSessionMessage);
+  const rounds = groupByAssistantStartedRounds(active, (message) => message.info.role);
+  if (rounds.length <= limits.minRounds && !limits.dropAll)
+    return { active, kept: active, droppedMessageCount: 0 };
+  const sizes = rounds.map((round) => Math.ceil(persistedChars(round) / 4));
+  let start = rounds.length - 1;
+  let total = sizes[start] ?? 0;
+  while (start > 0) {
+    const keptRounds = rounds.length - start;
+    const mustKeep = keptRounds < limits.minRounds;
+    if (!mustKeep && (limits.dropAll || total + (sizes[start - 1] ?? 0) > limits.baselineTokens)) {
+      break;
+    }
+    start -= 1;
+    total += sizes[start] ?? 0;
+  }
+  const kept = rounds.slice(start).flat();
+  return { active, kept, droppedMessageCount: active.length - kept.length };
+}
+
+/** 模型会看到的正文规模：文本、推理、工具入参与工具输出。 */
+function persistedChars(messages: readonly MessageWithParts[]): number {
+  let chars = 0;
+  for (const message of messages) {
+    for (const part of message.parts as unknown as Array<Record<string, unknown>>) {
+      if (part.type === "text" || part.type === "reasoning") {
+        chars += String(part.text ?? "").length;
+      } else if (part.type === "tool") {
+        const state = (part.state ?? {}) as Record<string, unknown>;
+        chars += JSON.stringify(state.input ?? "").length;
+        const output = state.output;
+        chars += typeof output === "string" ? output.length : JSON.stringify(output ?? "").length;
+      }
+    }
+  }
+  return chars;
+}
+
+function preservedSegmentFor(
+  kept: readonly MessageWithParts[],
+  summaryMessageId: MessageId,
+): { keptMessageCount: number; preservedSegment: CompactBoundaryPayload["preservedSegment"] } {
+  return {
+    keptMessageCount: kept.length,
+    preservedSegment: {
+      anchorMessageId: summaryMessageId,
+      headMessageId: kept[0]!.info.id,
+      tailMessageId: kept.at(-1)!.info.id,
+    },
+  };
 }
 
 /** 与上游压缩摘要同一落库形状：一条隐藏的 user 消息 + 正文 + 带边界的 compaction part。 */

@@ -16,6 +16,7 @@ import {
   recalledGrepLineNumbers,
 } from "../../session-context/history-format.js";
 import {
+  type HistorySearchOptions,
   globHistory,
   grepHistory,
   listHistory,
@@ -52,7 +53,10 @@ const historyHandler: ToolHandler = async (input, context) => {
   const selfSessionId: SessionId | undefined = context.sessionId;
 
   try {
-    const options = selfSessionId === undefined ? {} : { selfSessionId };
+    const options: HistorySearchOptions = {
+      ...(selfSessionId === undefined ? {} : { selfSessionId }),
+      ...(context.abortSignal ? { abortSignal: context.abortSignal } : {}),
+    };
     switch (parsed.action) {
       case "list":
         return await listHistory(parsed.param, loader, options);

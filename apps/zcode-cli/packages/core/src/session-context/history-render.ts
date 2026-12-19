@@ -22,13 +22,70 @@ export type HistoryRenderResult =
   | { ok: true; content: string }
   | { ok: false; status: "not_found" | "failed"; error: string };
 
+/** 跨会话检索时一次动作内最多加载的消息条数；单个会话内的检索不受此限制。 */
+export const HISTORY_MAX_MESSAGES_ACROSS_SESSIONS = 20_000;
+
+export class HistoryScopeTooLargeError extends Error {
+  readonly limit: number;
+  constructor(limit: number) {
+    super(
+      `Search scope is too large: more than ${limit.toLocaleString("en-US")} messages had to be loaded across sessions. Narrow the path to a single session (for example /self, /sessions/<id>/messages) or add a glob.`,
+    );
+    this.name = "HistoryScopeTooLargeError";
+    this.limit = limit;
+  }
+}
+
+/**
+ * 一次动作的加载预算：跨会话检索（从 / 或 /sessions 发起）必须逐会话加载全部正文才能列出
+ * 文件，整个会话库可以把代理进程撑到内存溢出。路径落到单个会话之后解除上限，避免超长
+ * 会话自身被误伤；每次加载与每批文件之间检查中止信号，让停止按钮能生效。
+ */
+export class HistoryLoadBudget {
+  singleSession = false;
+  private loaded = 0;
+  constructor(
+    private readonly maxMessages: number,
+    private readonly abortSignal?: AbortSignal,
+  ) {}
+
+  checkAbort(): void {
+    this.abortSignal?.throwIfAborted();
+  }
+
+  /** 每处理一批文件让出一次事件循环：检索主体是同步循环，不让出就收不到中止与 I/O。 */
+  async tick(): Promise<void> {
+    this.checkAbort();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+
+  record(messageCount: number): void {
+    this.checkAbort();
+    this.loaded += messageCount;
+    if (!this.singleSession && this.loaded > this.maxMessages) {
+      throw new HistoryScopeTooLargeError(this.maxMessages);
+    }
+  }
+}
+
 /** 单次动作内按 sessionId 复用消息读取结果。 */
-export function createCachedMessagesLoader(loader: HistoryDataLoader): HistoryMessagesLoader {
+export function createCachedMessagesLoader(
+  loader: HistoryDataLoader,
+  budget?: HistoryLoadBudget,
+): HistoryMessagesLoader {
   const cache = new Map<SessionId, Promise<readonly MessageWithParts[]>>();
   return (sessionId) => {
     let pending = cache.get(sessionId);
     if (pending === undefined) {
-      pending = Promise.resolve(loader.loadMessages(sessionId));
+      pending = Promise.resolve()
+        .then(() => {
+          budget?.checkAbort();
+          return loader.loadMessages(sessionId);
+        })
+        .then((messages) => {
+          budget?.record(messages.length);
+          return messages;
+        });
       cache.set(sessionId, pending);
     }
     return pending;

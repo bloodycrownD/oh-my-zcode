@@ -630,7 +630,7 @@ test("T-C16 提示过长恢复：第一次只强制第一级，第二次把保�
   assert.equal(outcome.droppedTurnCount, 4, "第二次恢复：保护区外的 4 个回合全部截掉");
 });
 
-test("手动触发：占用超初始阈值时第二级立即写回运行历史，并留下截断边界", async () => {
+test("手动触发：占用超初始阈值时第二级立即写回运行历史（无会话存储时不落边界）", async () => {
   const entries = runtimeTurns(9);
   const runtime = compactionRuntime({ protectedTurns: 2 }, entries);
   const result = await runProgrammaticCompaction(runtime, {
@@ -646,9 +646,10 @@ test("手动触发：占用超初始阈值时第二级立即写回运行历史�
   assert.equal(history[0].content, "系统前缀", "上下文前缀保留");
   assert.equal(history[1].message.content, "【消息被截断，更多消息请调用 History 恢复】");
   assert.ok(history.length < entries.length, "运行历史立即变短");
-  assert.ok(
+  // 夹具没有会话存储：退回只动运行时条目，本次进程内生效、不落边界。
+  assert.equal(
     runtime.events.some((event) => event.type === "compact_boundary"),
-    "留下截断边界事件供冷恢复使用",
+    false,
   );
   assert.ok(result.postTokenCount <= 6_000, `写回后的估算 ${result.postTokenCount} 不超过初始阈值`);
 });
@@ -699,7 +700,7 @@ test("自动路径：占用未触发压缩时不做第二级，哪怕占用超�
   assert.equal(events.length, 0, "没有压缩边界");
 });
 
-test("自动路径：占用触发压缩后继续截到初始阈值并写回", async () => {
+test("自动路径：占用触发压缩后继续截到初始阈值并写回（无会话存储时不落边界）", async () => {
   const runtime = compactionRuntime({ protectedTurns: 2 }, runtimeTurns(9));
   runtime.lastAssistantCompletedAtMs = Date.now();
   const events = [];
@@ -724,8 +725,100 @@ test("自动路径：占用触发压缩后继续截到初始阈值并写回", as
   );
   assert.equal(applied, true);
   assert.ok(runtime.messageHistory.entries.length < before, "运行历史立即变短");
+  assert.equal(
+    events.some((event) => event.type === "compact_boundary"),
+    false,
+  );
+});
+
+test("有会话存储时按持久化消息选保留段、落边界，并按冷恢复同一路径重建运行历史", async () => {
+  const sessionId = "sess_trunc";
+  const now = Date.now();
+  const id = (value) => value;
+  const mk = (index, role, text) => ({
+    info: {
+      id: id(`msg_${index}`),
+      sessionID: id(sessionId),
+      role,
+      time: { created: now + index },
+    },
+    parts: [
+      {
+        id: `prt_${index}`,
+        sessionID: id(sessionId),
+        messageID: id(`msg_${index}`),
+        type: "text",
+        text,
+      },
+    ],
+  });
+  const persisted = [];
+  const entries = [];
+  for (let turn = 0; turn < 12; turn += 1) {
+    const question = `第 ${turn} 回合`;
+    const answer = "答".repeat(6_000);
+    persisted.push(mk(turn * 2, "user", question), mk(turn * 2 + 1, "assistant", answer));
+    entries.push(
+      createRuntimeUserEntry(question, realUserRuntimeMetadata()),
+      createRuntimeAssistantEntry("", [
+        { id: `t_${turn}`, name: "Bash", input: { content: "ok" } },
+      ]),
+      createRuntimeToolResultEntry(`t_${turn}`, "Bash", answer, false),
+    );
+  }
+  const runtime = compactionRuntime({ protectedTurns: 2 }, []);
+  const { MessageHistoryImpl } = await import("../src/agent/message-history.js");
+  const impl = new MessageHistoryImpl();
+  impl.addEntries(entries);
+  // 夹具约定用 entries 读历史；这里包一层把读写都转给真实实现。
+  const history = {
+    get entries() {
+      return impl.borrowReadOnlyRuntimeEntries();
+    },
+    borrowReadOnlyRuntimeEntries: () => impl.borrowReadOnlyRuntimeEntries(),
+    replaceMessages: (next) => impl.replaceMessages(next),
+    reset: () => impl.reset(),
+    addAttachment: (...args) => impl.addAttachment(...args),
+    addEntries: (next) => impl.addEntries(next),
+    addAssistant: (...args) => impl.addAssistant(...args),
+    addToolResult: (...args) => impl.addToolResult(...args),
+  };
+  runtime.messageHistory = history;
+  runtime.sessionId = id(sessionId);
+  runtime.sessionStore = {
+    async getSession() {
+      return { id: sessionId, revert: undefined };
+    },
+    async messages() {
+      return [...persisted];
+    },
+  };
+  Object.assign(runtime, {
+    artifactStore: undefined,
+    clearDeferredHistoryHydration() {},
+    // 与真实存储同序：消息先落库，part 追加到对应消息上，重建时读回。
+    async persistMessage(message) {
+      persisted.push({ info: message, parts: [] });
+    },
+    async persistPart(part) {
+      persisted.find((message) => message.info.id === part.messageID)?.parts.push(part);
+    },
+  });
+  const before = runtime.messageHistory.entries.length;
+  const events = [];
+  const result = await runProgrammaticCompaction(runtime, {
+    events,
+    forcedTrigger: "manual",
+    model: { properties: { contextWindow: 20_000 } },
+    traceContext: { traceId: "t", turnId: "u" },
+  });
+  assert.equal(result.applied, true);
   assert.ok(
     events.some((event) => event.type === "compact_boundary"),
-    "留下截断边界",
+    "落下截断边界事件",
   );
+  assert.ok(runtime.messageHistory.entries.length < before, "运行历史按重建结果变短");
+  const boundary = events.find((event) => event.type === "compact_boundary").payload;
+  assert.ok(boundary.summarizedMessageCount > 0, "边界记录了被截掉的消息数");
+  assert.ok(boundary.preservedSegment, "边界带保留段，冷恢复据此重建");
 });

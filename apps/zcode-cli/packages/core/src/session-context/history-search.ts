@@ -30,6 +30,9 @@ import {
 } from "./history-path.js";
 import {
   createCachedMessagesLoader,
+  HISTORY_MAX_MESSAGES_ACROSS_SESSIONS,
+  HistoryLoadBudget,
+  HistoryScopeTooLargeError,
   renderHistoryFile,
   renderHistoryVirtualFile,
   splitHistoryLines,
@@ -40,6 +43,58 @@ export type { HistoryDataLoader } from "./history-render.js";
 
 export interface HistorySearchOptions {
   selfSessionId?: string;
+  abortSignal?: AbortSignal;
+}
+
+type HistoryPreparedSearch =
+  | {
+      ok: true;
+      prepared: PreparedHistoryTree;
+      loadMessages: HistoryMessagesLoader;
+      budget: HistoryLoadBudget;
+      resolved: Extract<HistoryResolveResult, { ok: true }>;
+    }
+  | { ok: false; output: HistoryOutput };
+
+/**
+ * 跨会话检索（从 / 或 /sessions 发起）必须逐会话加载全部正文才能列出文件，整个会话库
+ * 可以把代理进程撑到内存溢出，所以路径解析之后按加载预算封顶；路径落在单个会话内不封顶。
+ */
+async function prepareSearch(
+  action: "list" | "read" | "glob" | "grep",
+  path: string,
+  loader: HistoryDataLoader,
+  options: HistorySearchOptions,
+  sourcePath?: string,
+): Promise<HistoryPreparedSearch> {
+  const budget = new HistoryLoadBudget(HISTORY_MAX_MESSAGES_ACROSS_SESSIONS, options.abortSignal);
+  budget.singleSession = true;
+  const loadMessages = createCachedMessagesLoader(loader, budget);
+  try {
+    const prepared = await prepareTree(loader);
+    const resolved = await resolvePath(path, prepared, options, loadMessages);
+    if (!resolved.ok) {
+      return {
+        ok: false,
+        output: historyFailureOutput(action, resolved.status, resolved.error, sourcePath),
+      };
+    }
+    budget.singleSession = "sessionNode" in resolved.node;
+    return { ok: true, prepared, loadMessages, budget, resolved };
+  } catch (error) {
+    return { ok: false, output: historySearchErrorOutput(action, error) };
+  }
+}
+
+/** 范围过大转成可读的失败输出；中止与其它错误原样抛出。 */
+function historySearchErrorOutput(
+  action: "list" | "read" | "glob" | "grep",
+  error: unknown,
+): HistoryOutput {
+  if (error instanceof HistoryScopeTooLargeError) {
+    return historyFailureOutput(action, "failed", error.message);
+  }
+  throw error;
 }
 
 interface PreparedHistoryTree {
@@ -55,14 +110,18 @@ export async function listHistory(
   const path = param.path ?? "/";
   const limit = param.limit ?? 100;
   const offset = param.offset ?? 0;
-  const prepared = await prepareTree(loader);
-  const loadMessages = createCachedMessagesLoader(loader);
-  const resolved = await resolvePath(path, prepared, options, loadMessages);
-  if (!resolved.ok) return historyFailureOutput("list", resolved.status, resolved.error);
+  const search = await prepareSearch("list", path, loader, options);
+  if (!search.ok) return search.output;
+  const { loadMessages, resolved } = search;
   if (resolved.node.kind === "file") {
     return historyFailureOutput("list", "failed", `Path is not a directory: ${resolved.path}`);
   }
-  const entries = await listVirtualDir(resolved.node, { loadMessages });
+  let entries: HistoryDirEntry[];
+  try {
+    entries = await listVirtualDir(resolved.node, { loadMessages });
+  } catch (error) {
+    return historySearchErrorOutput("list", error);
+  }
   return packHistoryListEntries(entries.map(toListEntry), offset, limit);
 }
 
@@ -73,12 +132,9 @@ export async function readHistory(
 ): Promise<HistoryOutput> {
   const offset = param.offset ?? 1;
   const limit = param.limit ?? 2000;
-  const prepared = await prepareTree(loader);
-  const loadMessages = createCachedMessagesLoader(loader);
-  const resolved = await resolvePath(param.path, prepared, options, loadMessages);
-  if (!resolved.ok) {
-    return historyFailureOutput("read", resolved.status, resolved.error, param.path);
-  }
+  const search = await prepareSearch("read", param.path, loader, options, param.path);
+  if (!search.ok) return search.output;
+  const { loadMessages, resolved } = search;
   if (resolved.node.kind !== "file") {
     return historyFailureOutput(
       "read",
@@ -87,7 +143,12 @@ export async function readHistory(
       resolved.path,
     );
   }
-  const rendered = await renderHistoryVirtualFile(resolved.node, loadMessages);
+  let rendered: Awaited<ReturnType<typeof renderHistoryVirtualFile>>;
+  try {
+    rendered = await renderHistoryVirtualFile(resolved.node, loadMessages);
+  } catch (error) {
+    return historySearchErrorOutput("read", error);
+  }
   if (!rendered.ok) {
     return historyFailureOutput("read", rendered.status, rendered.error, resolved.path);
   }
@@ -107,14 +168,21 @@ export async function globHistory(
   const path = param.path ?? "/";
   const limit = param.limit ?? 100;
   const offset = param.offset ?? 0;
-  const prepared = await prepareTree(loader);
-  const loadMessages = createCachedMessagesLoader(loader);
-  const resolved = await resolvePath(path, prepared, options, loadMessages);
-  if (!resolved.ok) return historyFailureOutput("glob", resolved.status, resolved.error);
+  const search = await prepareSearch("glob", path, loader, options);
+  if (!search.ok) return search.output;
+  const { loadMessages, budget, resolved } = search;
   if (resolved.node.kind === "file") {
     return historyFailureOutput("glob", "failed", `Path is not a directory: ${resolved.path}`);
   }
-  const files = await walkVirtualFiles(resolved.node, { loadMessages });
+  let files: HistoryDirEntry[];
+  try {
+    files = await walkVirtualFiles(resolved.node, {
+      loadMessages,
+      onVisit: () => budget.tick(),
+    });
+  } catch (error) {
+    return historySearchErrorOutput("glob", error);
+  }
   const paths = files
     .map((entry) => entry.path)
     .filter((filePath) => matchesGlob(filePath, resolved.path, param.pattern))
@@ -141,14 +209,21 @@ export async function grepHistory(
   const outputMode = param.output_mode ?? "content";
   const headLimit = param.head_limit ?? 250;
   const offset = param.offset ?? 0;
-  const prepared = await prepareTree(loader);
-  const loadMessages = createCachedMessagesLoader(loader);
-  const resolved = await resolvePath(path, prepared, options, loadMessages);
-  if (!resolved.ok) return historyFailureOutput("grep", resolved.status, resolved.error);
+  const search = await prepareSearch("grep", path, loader, options);
+  if (!search.ok) return search.output;
+  const { loadMessages, budget, resolved } = search;
   if (resolved.node.kind === "file") {
     return historyFailureOutput("grep", "failed", `Path is not a directory: ${resolved.path}`);
   }
-  const files = await walkVirtualFiles(resolved.node, { loadMessages });
+  let files: HistoryDirEntry[];
+  try {
+    files = await walkVirtualFiles(resolved.node, {
+      loadMessages,
+      onVisit: () => budget.tick(),
+    });
+  } catch (error) {
+    return historySearchErrorOutput("grep", error);
+  }
   const globPattern = param.glob;
   const searched =
     globPattern === undefined
@@ -159,12 +234,18 @@ export async function grepHistory(
   const matches: HistoryGrepMatch[] = [];
   const matchingFiles: string[] = [];
   const counts: string[] = [];
-  for (const entry of searched) {
+  for (const [searchIndex, entry] of searched.entries()) {
+    if (searchIndex % 64 === 0) await budget.tick();
     const file = entry.file;
     if (!file) continue;
     const sessionNode = prepared.nodesById.get(file.sessionId);
     if (!sessionNode) continue;
-    const rendered = await renderHistoryFile(file, sessionNode, loadMessages);
+    let rendered: Awaited<ReturnType<typeof renderHistoryFile>>;
+    try {
+      rendered = await renderHistoryFile(file, sessionNode, loadMessages);
+    } catch (error) {
+      return historySearchErrorOutput("grep", error);
+    }
     if (!rendered.ok) continue;
     const lines = splitHistoryLines(rendered.content);
     const matchedLines: number[] = [];

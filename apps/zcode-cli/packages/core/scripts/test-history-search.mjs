@@ -1636,3 +1636,67 @@ test("T-H8/T-H9 搜索去重：branches 之外跳过活跃分支，branches 起�
     "/sessions/sess_root/branches/gen-0000/meta.md",
   ]);
 });
+
+// ─── 跨会话加载预算与中止 ────────────────────────────────────────────────────────
+
+test("跨会话检索超过加载预算时返回可读失败，不再把整个会话库读进内存", async () => {
+  const { HISTORY_MAX_MESSAGES_ACROSS_SESSIONS } =
+    await import("../src/session-context/history-render.js");
+  const perSession = Math.ceil(HISTORY_MAX_MESSAGES_ACROSS_SESSIONS / 8);
+  const sessions = [];
+  const messagesBySession = {};
+  for (let index = 0; index < 10; index += 1) {
+    const id = `sess_budget_${index}`;
+    sessions.push(sessionInfo(id));
+    messagesBySession[id] = Array.from({ length: perSession }, (_, messageIndex) =>
+      textMessage(id, "user", `msg_${index}_${messageIndex}`, `needle ${messageIndex}`),
+    );
+  }
+  const calls = { loadSessions: 0, loadMessages: [] };
+  const output = await grepHistory(
+    HistoryGrepParamSchema.parse({ pattern: "needle" }),
+    makeLoader({ sessions, messagesBySession }, calls),
+  );
+  assert.equal(output.status, "failed");
+  assert.match(output.error, /Search scope is too large/);
+  // 超限后立刻停下：不会把 10 个会话全部读完。
+  assert.ok(calls.loadMessages.length < 10, `实际加载了 ${calls.loadMessages.length} 个会话`);
+});
+
+test("路径落在单个会话内时不受跨会话预算限制", async () => {
+  const id = "sess_single_big";
+  const messagesBySession = {
+    [id]: Array.from({ length: 400 }, (_, messageIndex) =>
+      textMessage(id, "user", `msg_big_${messageIndex}`, `needle ${messageIndex}`),
+    ),
+  };
+  const output = await runGrep(
+    { sessions: [sessionInfo(id)], messagesBySession },
+    { path: `/sessions/${id}/messages`, pattern: "needle", head_limit: 5 },
+  );
+  assert.equal(output.status, "success");
+  assert.equal(output.action, "grep");
+});
+
+test("检索过程中收到中止信号时抛出中止，而不是继续跑完", async () => {
+  const id = "sess_abort";
+  const messagesBySession = {
+    [id]: Array.from({ length: 50 }, (_, messageIndex) =>
+      textMessage(id, "user", `msg_abort_${messageIndex}`, `needle ${messageIndex}`),
+    ),
+  };
+  const controller = new AbortController();
+  const loader = makeLoader({ sessions: [sessionInfo(id)], messagesBySession });
+  const pending = grepHistory(
+    { path: `/sessions/${id}/messages`, pattern: "needle" },
+    {
+      ...loader,
+      loadMessages: async (sessionId) => {
+        controller.abort();
+        return loader.loadMessages(sessionId);
+      },
+    },
+    { abortSignal: controller.signal },
+  );
+  await assert.rejects(pending, (error) => error?.name === "AbortError");
+});

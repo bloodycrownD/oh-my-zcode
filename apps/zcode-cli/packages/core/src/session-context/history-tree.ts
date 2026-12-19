@@ -44,6 +44,8 @@ export type HistoryMessagesLoader = (
 ) => readonly MessageWithParts[] | Promise<readonly MessageWithParts[]>;
 export interface HistoryDirDeps {
   loadMessages: HistoryMessagesLoader;
+  /** 每进入一个子目录前调用：检索层用来让出事件循环并检查中止。 */
+  onVisit?: () => Promise<void>;
 }
 
 export function isHistoryFileNode(node: HistoryVirtualNode): node is HistoryVirtualFileNode {
