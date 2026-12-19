@@ -28,6 +28,7 @@ import type { FileBinaryPreview, FileMediaPreview, FileTextSlice } from "@zcode/
 import { TID_PREVIEW_PANE } from "@zcode/shared";
 import { useWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { usePptxFileWatch } from "@/hooks/usePptxFileWatch.js";
+import { useWatchedFileReload } from "@/hooks/useWatchedFileReload.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { usePdfViewerLabels, usePptxViewerLabels } from "@/hooks/usePreviewViewerLabels.js";
 import {
@@ -578,6 +579,10 @@ export function PreviewPane({
     filePath: pptxSourcePath,
     fileWatcherService,
   });
+  const lastTextSourceRef = useRef<unknown>(null);
+  const lastImageSourceRef = useRef<unknown>(null);
+  const lastPdfSourceRef = useRef<unknown>(null);
+  const lastOfficeSourceRef = useRef<unknown>(null);
   const diffFilePreviewSource = useMemo(
     () =>
       source?.type === "patch" || source?.type === "multi-file-diff"
@@ -594,6 +599,14 @@ export function PreviewPane({
     !mediaSource
       ? source
       : null;
+  const officePreviewSourcePath = officePreviewKind && source?.type === "file" ? source.path : null;
+  const watchedPreviewSourcePath =
+    fileSource?.path ?? imageSource?.path ?? pdfSource?.path ?? officePreviewSourcePath;
+  const { reloadGeneration: watchedPreviewReloadGeneration } = useWatchedFileReload({
+    filePath: watchedPreviewSourcePath,
+    fileWatcherService,
+    logLabel: "FilePreviewWatch",
+  });
   const codeCommentBucket = useMemo(
     () =>
       source?.type !== "code-review" && source?.path && sourceWorkspacePath
@@ -872,17 +885,21 @@ export function PreviewPane({
 
   useEffect(() => {
     let disposed = false;
+    const reloadingSameSource = fileSource !== null && lastTextSourceRef.current === fileSource;
+    lastTextSourceRef.current = fileSource;
 
-    preservedScrollMetricsRef.current = {
-      scrollHeight: 0,
-      scrollTop: 0,
-    };
-    setFilePreview(null);
-    setFileTooLarge(false);
     setError(null);
-    setLoadingInitial(Boolean(fileSource));
-    if (scrollContainerRef.current) {
-      scrollContainerRef.current.scrollTop = 0;
+    if (!reloadingSameSource) {
+      preservedScrollMetricsRef.current = {
+        scrollHeight: 0,
+        scrollTop: 0,
+      };
+      setFilePreview(null);
+      setFileTooLarge(false);
+      setLoadingInitial(Boolean(fileSource));
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = 0;
+      }
     }
 
     if (!fileSource) {
@@ -932,10 +949,12 @@ export function PreviewPane({
     return () => {
       disposed = true;
     };
-  }, [fileService, fileSource, intl]);
+  }, [fileService, fileSource, intl, watchedPreviewReloadGeneration]);
 
   useEffect(() => {
     let disposed = false;
+    const reloadingSameSource = imageSource !== null && lastImageSourceRef.current === imageSource;
+    lastImageSourceRef.current = imageSource;
 
     if (!imageSource) {
       setImagePreview(null);
@@ -946,7 +965,9 @@ export function PreviewPane({
     }
 
     setLoadingImagePreview(true);
-    setImagePreview(null);
+    if (!reloadingSameSource) {
+      setImagePreview(null);
+    }
     setError(null);
 
     void fileService
@@ -981,7 +1002,7 @@ export function PreviewPane({
     return () => {
       disposed = true;
     };
-  }, [fileService, imageSource, intl]);
+  }, [fileService, imageSource, intl, watchedPreviewReloadGeneration]);
 
   useEffect(() => {
     let disposed = false;
@@ -1140,6 +1161,8 @@ export function PreviewPane({
 
   useEffect(() => {
     let disposed = false;
+    const reloadingSameSource = pdfSource !== null && lastPdfSourceRef.current === pdfSource;
+    lastPdfSourceRef.current = pdfSource;
 
     if (!pdfSource) {
       setPdfViewerSource(null);
@@ -1150,7 +1173,9 @@ export function PreviewPane({
     }
 
     setLoadingPdfPreview(true);
-    setPdfViewerSource(null);
+    if (!reloadingSameSource) {
+      setPdfViewerSource(null);
+    }
     setError(null);
 
     const path = pdfSource.path;
@@ -1236,21 +1261,25 @@ export function PreviewPane({
     return () => {
       disposed = true;
     };
-  }, [fileService, pdfSource, intl]);
+  }, [fileService, pdfSource, intl, watchedPreviewReloadGeneration]);
 
   useEffect(() => {
     let disposed = false;
-
     if (!officePreviewKind || source?.type !== "file") {
+      lastOfficeSourceRef.current = null;
       setOfficePreview(null);
       setLoadingOfficePreview(false);
       return () => {
         disposed = true;
       };
     }
+    const reloadingSameSource = lastOfficeSourceRef.current === source;
+    lastOfficeSourceRef.current = source;
 
     setLoadingOfficePreview(true);
-    setOfficePreview(null);
+    if (!reloadingSameSource) {
+      setOfficePreview(null);
+    }
     setError(null);
 
     void fileService
@@ -1288,7 +1317,7 @@ export function PreviewPane({
     return () => {
       disposed = true;
     };
-  }, [fileService, intl, officePreviewKind, source]);
+  }, [fileService, intl, officePreviewKind, source, watchedPreviewReloadGeneration]);
 
   useEffect(() => {
     const navigation = pptxReferenceNavigation;
