@@ -14,6 +14,7 @@
   "scripts": {
     "build": "tsc && node scripts/build.mjs",
     "clean": "node ../../scripts/clean-dist.mjs",
+    "test:tui-events": "node --import tsx --test tests/tui-events.test.ts",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint src",
     "lint:fix": "oxlint --write src"

@@ -1,7 +1,12 @@
 #!/usr/bin/env node
 /**
- * 退役 feature flag 的兼容回归：旧用户配置文件里的 `features.compact` 键必须
- * 能继续通过校验并被静默剥离，不能把整份配置变成加载错误。
+ * `features.compact` 开关回归（上游压缩语义，T-A4）。
+ *
+ * 上游把 `features.compact` 作为压缩子系统的开关，默认开启：
+ *   - contracts 注册 ConfigKey.FeatureCompact / ConfigValue / RuntimeConfig / 默认值
+ *   - adapters 的 ZCodeConfigFileSchema 接受该键，ConfigStore.merge() 透传，
+ *     getAll() 缺省回落 true，getDefaultValue() 可查默认值
+ *   - 显式 false 覆盖默认开启，且能被后续 merge 保留
  *
  * Runs on `node:test` (no vitest/jest in this repo), importing the compiled
  * `dist/` — run `pnpm --filter @zcode/adapters build` first.
@@ -59,38 +64,64 @@ process.on("exit", (code) => {
   console.log("");
   console.log(
     passed
-      ? "TEST PASS — retired feature flag tolerance (features.compact)"
-      : `TEST FAIL — retired feature flag tolerance (exit code ${code})`,
+      ? "TEST PASS — features.compact upstream semantics"
+      : `TEST FAIL — features.compact upstream semantics (exit code ${code})`,
   );
 });
 
-// ── T-M10 (step 26): the retired `features.compact` key must be survivable ──
-// A user upgrading from an older build still has `features.compact` in their
-// config.json. Removing the key from the schema must not turn that file into a
-// load error: the strict object simply drops the unknown key, and the rest of
-// the file (including the neighbouring live flags) still lands.
-test("T-M10: config.json with the retired features.compact key loads and is stripped", () => {
+// ── T-M10 / T-A4: `features.compact` works per upstream semantics ──────────
+test("T-A4: ConfigKey + DefaultRuntimeConfig register features.compact (default on)", () => {
+  assert.equal(ConfigKey.FeatureCompact, "features.compact");
+  assert.equal("compact" in DefaultRuntimeConfig.features, true);
+  assert.equal(DefaultRuntimeConfig.features.compact, true);
+});
+
+test("T-A4: config.json with features.compact parses and reaches the runtime config", () => {
   const fileConfig = {
     features: { compact: true, rewind: false },
   };
   assert.equal(ZCodeConfigFileSchema.safeParse(fileConfig).success, true);
   const parsed = ZCodeConfigFileSchema.parse(fileConfig);
-  assert.equal("compact" in parsed.features, false, "retired key must not survive parsing");
+  assert.equal(parsed.features?.compact, true, "compact key must survive parsing");
 
   const { config, diagnostics } = parseConfigFileToRuntimePatchWithDiagnostics(fileConfig);
   assert.deepEqual(diagnostics, []);
-  assert.equal("compact" in config.features, false);
+  assert.equal(config.features?.compact, true);
 
   const port = createConfigPort();
   port.merge(config, ConfigScope.System);
   const features = port.getAll().features;
-  assert.equal("compact" in features, false, "retired key must not reach the runtime config");
+  assert.equal(features.compact, true, "compact key must reach the runtime config");
   // Neighbouring live flags in the same file are unaffected.
   assert.equal(features.rewind, false);
 });
 
-test("T-M10: the retired features.compact key is absent from every config surface", () => {
-  assert.equal("FeatureCompact" in ConfigKey, false);
-  assert.equal("compact" in DefaultRuntimeConfig.features, false);
-  assert.equal("compact" in createConfigPort().getAll().features, false);
+test("T-A4: getAll() defaults features.compact to true and explicit false overrides it", () => {
+  // `createConfigPort({})` leaves the store empty, so getAll() takes the literal fallback.
+  assert.equal(createConfigPort({}).getAll().features.compact, true);
+  assert.equal(createConfigPort().getAll().features.compact, true);
+  assert.equal(createConfigPort().get(ConfigKey.FeatureCompact), true);
+  assert.equal(createConfigPort().has(ConfigKey.FeatureCompact), true);
+
+  const port = createConfigPort();
+  port.merge({ features: { compact: false } }, ConfigScope.User);
+  assert.equal(port.getAll().features.compact, false);
+  assert.equal(port.get(ConfigKey.FeatureCompact), false);
+});
+
+test("T-A4: explicit compact:false survives a merge that omits the key", () => {
+  const config = createConfigPort({ features: { compact: false } });
+  config.merge({ features: { rewind: true } }, ConfigScope.Project);
+  assert.equal(config.getAll().features.compact, false);
+  config.merge({ features: { compact: true } }, ConfigScope.Cli);
+  assert.equal(config.getAll().features.compact, true);
+});
+
+test("T-A4: end-to-end config file compact:false reaches getAll()", () => {
+  const { config } = parseConfigFileToRuntimePatchWithDiagnostics({
+    features: { compact: false },
+  });
+  const port = createConfigPort();
+  port.merge(config, ConfigScope.System);
+  assert.equal(port.getAll().features.compact, false);
 });

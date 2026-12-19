@@ -21,12 +21,25 @@ export type Message = {
   content: string;
   id?: string;
   parts?: TranscriptPart[];
-  role: "agent" | "system" | "user";
+  role: "agent" | "system" | "timeline" | "user";
   streamProjected?: boolean;
   streaming?: boolean;
+  timeline?: TimelineMessage;
 };
 
 export type TranscriptPart = TextTranscriptPart | ThoughtTranscriptPart | ToolTranscriptPart;
+
+export type TimelineMessage = {
+  attempt?: number;
+  command?: string;
+  maxAttempts?: number;
+  messageId?: string;
+  operationId: string;
+  reason?: string;
+  status: "started" | "retrying" | "skipped" | "completed" | "failed" | "interrupted";
+  trigger?: string;
+  type: "context_compaction";
+};
 
 export type TuiTextFormat = "markdown" | "plain";
 
