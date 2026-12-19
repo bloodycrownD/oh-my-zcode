@@ -125,6 +125,7 @@ function buildSnapshot(
     },
     availability: {
       fork: { allowed: true },
+      compact: { allowed: true },
       switchModelConfig: { allowed: true },
       setFollowupMode: { allowed: true },
       queueEdit: { allowed: true },

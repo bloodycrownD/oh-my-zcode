@@ -174,6 +174,10 @@ export function getRenderableTaskUsage<T extends { used: number; size: number }>
   return taskUsage;
 }
 
+export function getContextCompressionCommand(_provider: ZCodeProvider): string {
+  return "/compact";
+}
+
 export function ChatContextUsage({
   taskUsage,
   selectedProvider: _selectedProvider,
@@ -189,6 +193,8 @@ export function ChatContextUsage({
   selectedProvider: ZCodeProvider;
   intl: ReturnType<typeof useZCodeIntl>["intl"];
   locale: string;
+  onSendCompressionCommand?: (command: string) => void;
+  compressionDisabled?: boolean;
 }) {
   const [contextOpen, setContextOpen] = useState(false);
   const contextUsageTriggerRef = useRef<HTMLElement | null>(null);

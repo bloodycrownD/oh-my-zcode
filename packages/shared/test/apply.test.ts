@@ -140,6 +140,7 @@ function buildAvailabilityState(): Record<string, unknown> {
   return Object.fromEntries(
     [
       "fork",
+      "compact",
       "switchModelConfig",
       "setFollowupMode",
       "queueEdit",
@@ -215,7 +216,11 @@ const PATCH_BUILDERS: Record<string, (random: () => number, index: number) => un
     to: { provider: `p-${index}`, model: `m-${index}` },
   }),
   usage: (random, index) => ({
-    contextWindow: { usedTokens: index, maxTokens: 200_000 },
+    contextWindow: {
+      usedTokens: index,
+      maxTokens: 200_000,
+      autoCompactThresholdTokens: null,
+    },
     cumulative: {
       inputTokens: index,
       outputTokens: index * 2,

@@ -1097,7 +1097,7 @@ export const zcodeTurnStartedEventPayloadSchema = z
   })
   .strict();
 const zcodeTurnSteerSourceSchema = z.enum(["plan_approval_feedback", "workflow_refine_feedback"]);
-const zcodeTurnSteerCommandKindSchema = z.enum(["sendText", "sendGoalCommand"]);
+const zcodeTurnSteerCommandKindSchema = z.enum(["sendText", "sendGoalCommand", "compact"]);
 const zcodeTurnSteerDeliverySchema = z.enum(["queue", "guide"]);
 
 export const zcodeTurnSteerQueuedEventPayloadSchema = z
@@ -1185,6 +1185,7 @@ export const zcodeMessageUpsertedEventPayloadSchema = z
     attachments: z.array(z.unknown()).optional(),
     toolCalls: z.array(z.unknown()).optional(),
     type: z.string().optional(),
+    compactBoundary: z.unknown().optional(),
   })
   .strict();
 export const zcodeMessageRemovedEventPayloadSchema = z
@@ -1719,6 +1720,32 @@ export const zcodeSessionForkResultSchema = z
   })
   .strict();
 export type ZCodeSessionForkResult = z.infer<typeof zcodeSessionForkResultSchema>;
+
+export const zcodeSessionCompactParamsSchema = z
+  .object({
+    sessionId: nonEmptyString,
+    inputId: nonEmptyString.optional(),
+    instructions: z.string().optional(),
+    expectedRevision: z.number().int().nonnegative().optional(),
+  })
+  .strict();
+export type ZCodeSessionCompactParams = z.infer<typeof zcodeSessionCompactParamsSchema>;
+
+export const zcodeSessionCompactResultSchema = z
+  .object({
+    response: z.string(),
+    snapshot: zcodeSessionStateSnapshotSchema,
+    compact: z
+      .object({
+        state: z.enum(["accepted", "already_running"]),
+        inputId: nonEmptyString.optional(),
+        operationId: nonEmptyString.optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+export type ZCodeSessionCompactResult = z.infer<typeof zcodeSessionCompactResultSchema>;
 
 export const zcodeSessionGoalActionSchema = z.enum([
   "show",
@@ -3363,6 +3390,7 @@ export const zcodeProtocolMethods = {
   // forkSessionAtMessage 钩子直调 server-operations.forkSession op）。wire case 与
   // fork params/result schema 保留＝op 存活面；fork record 归 v4 原生重写。
   sessionFork: "session/fork",
+  sessionCompact: "session/compact",
   sessionGoal: "session/goal",
   sessionClose: "session/close",
   // setModel 仍被 zcodeSessionService 的 desktop 旧链路消费；replayable

@@ -393,7 +393,7 @@ function resolveQueuedComposerRestore(
   queueItemId: string,
 ): QueuedComposerRestoreTarget | null {
   const item = snapshot.queue.items.find((candidate) => candidate.queueItemId === queueItemId);
-  if (!item) return null;
+  if (!item || item.kind === "compact") return null;
   const config = {
     ...(item.mode ? { mode: item.mode } : {}),
     ...(typeof item.planEnabled === "boolean" ? { planEnabled: item.planEnabled } : {}),
@@ -1866,9 +1866,17 @@ export function SessionPane({
     ): Promise<boolean | "confirmationRequired"> => {
       let type: CommandType | null = null;
       let payload: Record<string, unknown> = {};
-      // resumeGoal 仍是 CAS 命令；其余 slash 命令不走 CAS。
+      // compact 是可排队 input command，不走 CAS；resumeGoal 仍是 CAS。
       let withBaseRevision = false;
+      const currentRoutingMode = snapshotRef.current?.inputRouting.mode;
+      const compactExpectedToQueue =
+        command.kind === "compact" &&
+        currentRoutingMode !== undefined &&
+        currentRoutingMode !== "startNow";
       switch (command.kind) {
+        case "compact":
+          type = "compact";
+          break;
         case "sendGoalCommand":
           type = "sendGoalCommand";
           // 人工合并曾让 /goal 在准备完成后重新读取 Composer，覆盖点击时已冻结的档位。
@@ -1912,12 +1920,20 @@ export function SessionPane({
         logger.warn(
           `[v4-pane] slash ${command.kind} 被拒绝: ${ack.status} ${ack.reasonCode ?? ""}`,
         );
+        if (command.kind === "compact" && ack.reasonCode === "compactOperationLock") {
+          toast(intl.formatMessage({ id: "chat.compact.duplicateBlocked" }));
+        } else if (command.kind === "compact" && ack.reasonCode === "activeTurn") {
+          // 兼容尚未升级的 CLI：旧端仍会返回 activeTurn，不能再次无声清空命令。
+          toast(intl.formatMessage({ id: "chat.compact.runningBlocked" }));
+        }
+      } else if (command.kind === "compact" && compactExpectedToQueue) {
+        toast(intl.formatMessage({ id: "chat.compact.queued" }));
       } else if (heldQueueDisposition === "clearQueueAndSend") {
         settleCurrentQueueInputs(targetSessionId);
       }
       return true;
     },
-    [dispatchCommand, settleCurrentQueueInputs],
+    [dispatchCommand, intl, settleCurrentQueueInputs],
   );
 
   const dispatchSendTextAfterConfig = useCallback(
@@ -1962,7 +1978,7 @@ export function SessionPane({
       if (slashCommand?.kind === "planShortcut") {
         // 命令显式指定本次 Submission 的模式，不能靠另一条 CAS 的先后顺序保证。
         effectiveText = slashCommand.task;
-        // 命令只负责配置 shortcut；后续必须走普通 sendText，不能进入 goal command 分支。
+        // 命令只负责配置 shortcut；后续必须走普通 sendText，不能进入 goal/compact command 分支。
         slashCommand = null;
       }
       // create/send ACK 期间用户可能切换任务或创建另一份 draft。
@@ -2008,8 +2024,8 @@ export function SessionPane({
         !heldQueueDisposition &&
         (slashCommand === null || slashCommand.kind === "sendGoalCommand")
       ) {
-        // UI choice 只对普通输入和 /goal <新目标> 生效；resumeGoal 等控制命令
-        // 也不应被发送消息确认框截获。
+        // UI choice 只对普通输入和 /goal <新目标> 生效；/compact 直接追加暂停队列，
+        // resumeGoal 等控制命令也不应被发送消息确认框截获。
         return "confirmationRequired" as const;
       }
       if (slashCommand === null || slashCommand.kind === "sendGoalCommand") {
@@ -2030,7 +2046,7 @@ export function SessionPane({
         await ensureDraftPrewarmConfigBeforeSendRef.current(prewarmTargetBeforeSend);
       }
       // slash 命令优先：已有 session 直接消费；draft 首发 /goal 先建空会话再发命令。
-      // 携带附件或网页元素上下文时不消费为 v4 原生命令（goal 等无附件语义），随 sendText 直发。
+      // 携带附件或网页元素上下文时不消费为 v4 原生命令（compact/goal 等无附件语义），随 sendText 直发。
       if (sessionId && slashCommand) {
         const consumed = await dispatchSlashCommand(
           slashCommand,
@@ -2952,6 +2968,17 @@ export function SessionPane({
     [handleDraftSwitchMode],
   );
 
+  // context usage 面板的压缩入口（命令文本 = "/compact"，复用 slash 解析路径）。
+  const handleSendCompressionCommand = useCallback(
+    (command: string) => {
+      if (!sessionId) return;
+      const parsed = parseV4VisibleSlashCommand(command);
+      if (!parsed) return;
+      void dispatchSlashCommand(parsed, sessionId, snapshotRef.current?.revision, undefined);
+    },
+    [dispatchSlashCommand, sessionId],
+  );
+
   // 误停排障需要区分按钮与 Esc；普通 info 在生产禁用，必须走生命周期日志。
   const handleStop = useCallback(
     (source: "button" | "escape") => {
@@ -3407,6 +3434,7 @@ export function SessionPane({
       // childSessionId 精确回退后的计数，让两个入口共享同一份运行态真值。
       runningSubagentCount={runningAgentCount}
       onRecoverCustomModelSelection={handleRecoverCustomModelSelection}
+      onSendCompressionCommand={handleSendCompressionCommand}
       error={composerError}
       onDismissError={handleDismissComposerError}
       onOpenModelSettings={handleOpenModelSettings}

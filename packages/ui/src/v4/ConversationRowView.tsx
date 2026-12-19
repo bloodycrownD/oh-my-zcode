@@ -2,6 +2,7 @@
 import { useIsOfficeMode } from "@/hooks/useInterfaceMode.js";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArchiveIcon,
   ArrowRightLeftIcon,
   CheckIcon,
   CopyIcon,
@@ -1716,6 +1717,12 @@ const TurnHeaderRowView = memo(function TurnHeaderRowView({ row }: { row: TurnHe
 });
 
 /** 分隔线图标（对齐旧版 synthetic-timeline dividers：size-3.5 subtle）。 */
+const MARKER_ARCHIVE_ICON = (
+  <ArchiveIcon
+    aria-hidden="true"
+    className="size-3.5 shrink-0 text-[var(--color-foreground-subtle)]"
+  />
+);
 const MARKER_FORK_ICON = (
   <GitBranchIcon
     aria-hidden="true"
@@ -1737,13 +1744,14 @@ const MARKER_MODEL_ICON = (
 
 /**
  * 系统标记分隔线壳：两侧细横线 + 居中「图标 + 文案」pill，视觉对齐旧版
- * ChatMessage synthetic-timeline dividers（fork / goal 同款）。
+ * ChatMessage synthetic-timeline dividers（fork / compaction / goal 同款）。
  * running（压缩/校验进行中）隐藏图标、文案走 animated-gradient-text 流光（同旧版）。
  */
 function MarkerDividerRow({
   rowId,
   markerType,
   markerStatus,
+  markerOrigin,
   markerSourceCommandId,
   icon,
   label,
@@ -1753,6 +1761,7 @@ function MarkerDividerRow({
   rowId: number;
   markerType: TimelineMarkerRow["marker"]["type"];
   markerStatus: string;
+  markerOrigin?: string;
   markerSourceCommandId?: string;
   icon: React.ReactNode;
   label: React.ReactNode;
@@ -1786,6 +1795,7 @@ function MarkerDividerRow({
         data-row-kind="timelineMarker"
         data-marker-type={markerType}
         data-status={markerStatus}
+        data-origin={markerOrigin}
         data-source-command-id={markerSourceCommandId}
         data-testid={testId(TID_V4_ROW, String(rowId))}
         onClick={onClick}
@@ -1801,6 +1811,7 @@ function MarkerDividerRow({
       data-row-kind="timelineMarker"
       data-marker-type={markerType}
       data-status={markerStatus}
+      data-origin={markerOrigin}
       data-source-command-id={markerSourceCommandId}
       data-testid={testId(TID_V4_ROW, String(rowId))}
       className={rowClassName}
@@ -1811,7 +1822,7 @@ function MarkerDividerRow({
 }
 
 /**
- * timelineMarker 行渲染：forkNotice / goalVerify / modelChange 画成分隔线。
+ * timelineMarker 行渲染：compact / forkNotice / goalVerify / modelChange 画成分隔线。
  * modelChange 可见化 = 裁决（切换后实际发送出去的轮才落分隔，含
  * model-only 续跑轮）；goalSet/forkCreated 已在投影层停产（隐形行清零），
  * retryNotice·checkpointRestored 无 UI，default 分支兜底不渲染。
@@ -1824,6 +1835,7 @@ const TimelineMarkerRowView = memo(function TimelineMarkerRowView({
   context: ConversationRowRenderContext;
 }) {
   const { intl } = useZCodeIntl();
+  const isOfficeMode = useIsOfficeMode();
   const marker = row.marker;
   const modelSelectionView = context.modelSelectionView ?? null;
   const view = useMemo((): {
@@ -1832,6 +1844,28 @@ const TimelineMarkerRowView = memo(function TimelineMarkerRowView({
     running: boolean;
   } | null => {
     switch (marker.type) {
+      case "compact": {
+        const running = marker.status === "running";
+        const automaticOptimization = isOfficeMode && marker.origin === "auto";
+        const scope = automaticOptimization ? "chat.contextOptimization" : "chat.contextCompaction";
+        const statusMessage =
+          marker.status === "running"
+            ? "started"
+            : marker.status === "noop"
+              ? "skipped"
+              : marker.status === "cancelled"
+                ? "interrupted"
+                : marker.status === "failed"
+                  ? "failed"
+                  : marker.origin === "auto" && !automaticOptimization
+                    ? "completedAuto"
+                    : "completed";
+        return {
+          icon: MARKER_ARCHIVE_ICON,
+          label: intl.formatMessage({ id: `${scope}.${statusMessage}` }),
+          running,
+        };
+      }
       case "forkNotice":
         return {
           icon: MARKER_FORK_ICON,
@@ -1900,7 +1934,7 @@ const TimelineMarkerRowView = memo(function TimelineMarkerRowView({
       default:
         return null;
     }
-  }, [intl, marker, modelSelectionView]);
+  }, [intl, isOfficeMode, marker, modelSelectionView]);
 
   // fork 跳父会话（Tier 1）：仅 forkNotice 且宿主提供 onNavigateToRow 时可点，
   // 切到 marker.parentSessionId（rowId 预留 Tier 2 精确滚动，当前恒 0 占位）。
@@ -1920,12 +1954,15 @@ const TimelineMarkerRowView = memo(function TimelineMarkerRowView({
       rowId={row.rowId}
       markerType={marker.type}
       markerStatus={
-        marker.type === "goalVerify"
-          ? marker.outcome
-          : marker.type === "forkNotice"
-            ? "created"
-            : "applied"
+        marker.type === "compact"
+          ? marker.status
+          : marker.type === "goalVerify"
+            ? marker.outcome
+            : marker.type === "forkNotice"
+              ? "created"
+              : "applied"
       }
+      markerOrigin={marker.type === "compact" ? marker.origin : undefined}
       markerSourceCommandId={row.sourceCommandId}
       icon={view.icon}
       label={view.label}

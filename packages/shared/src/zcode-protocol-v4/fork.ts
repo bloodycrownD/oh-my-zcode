@@ -23,5 +23,6 @@ export type StableForkTargetResolution =
       reasonCode:
         | "guard.forkAssistantOnly"
         | "guard.forkTargetNotStable"
-        | "guard.forkTargetAmbiguous";
+        | "guard.forkTargetAmbiguous"
+        | "guard.compactOperationLock";
     };

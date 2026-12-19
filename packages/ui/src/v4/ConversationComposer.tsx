@@ -234,11 +234,7 @@ function applyExternalTextInsertRequestToComposer({
   appliedRequestId: number | null;
   inputApi: Pick<
     LexicalChatInputHandle,
-    | "getMarkdown"
-    | "prependMentionIfMissing"
-    | "setMention"
-    | "setText"
-    | "setTextWithMentions"
+    "getMarkdown" | "prependMentionIfMissing" | "setMention" | "setText" | "setTextWithMentions"
   > | null;
   request: ExternalTextInsertRequest | null | undefined;
   requestFocus: () => void;
@@ -432,6 +428,8 @@ interface ConversationComposerProps {
     value: string,
     sourceModel: ModelSelectionSource | null,
   ) => Promise<void> | void;
+  /** context usage 面板的 /compact 入口（宿主走 v4 compact 命令）。 */
+  onSendCompressionCommand?: (command: string) => void;
   /** v4 会话级错误（snapshot.control.lastError），展示在输入框上方。 */
   error?: ZCodeUiError | null;
   onDismissError?: () => void;
@@ -509,6 +507,7 @@ function ConversationComposerImpl({
   backgroundWorkOpenTarget = "panel",
   runningSubagentCount = 0,
   onRecoverCustomModelSelection,
+  onSendCompressionCommand,
   error,
   onDismissError,
   onOpenModelSettings,
@@ -951,7 +950,9 @@ function ConversationComposerImpl({
           draft,
           inputApi: api,
           onEditorStateError: (error) => {
-            logger.warn(`[v4-composer] 草稿 editorState 恢复失败，退 markdown→mention 恢复: ${String(error)}`);
+            logger.warn(
+              `[v4-composer] 草稿 editorState 恢复失败，退 markdown→mention 恢复: ${String(error)}`,
+            );
           },
         }),
       );
@@ -1865,6 +1866,7 @@ function ConversationComposerImpl({
             onSelectThought={onSelectThought}
             onSwitchMode={onSwitchMode}
             onRecoverCustomModelSelection={onRecoverCustomModelSelection}
+            onSendCompressionCommand={onSendCompressionCommand}
           />
         </span>
         {showStopControl ? (
@@ -1922,6 +1924,7 @@ function ConversationComposerImpl({
       modelSelectionView,
       onSelectThought,
       onRecoverCustomModelSelection,
+      onSendCompressionCommand,
       onSwitchMode,
       pending,
       provider,

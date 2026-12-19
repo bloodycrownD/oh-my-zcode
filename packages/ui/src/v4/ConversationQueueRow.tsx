@@ -52,6 +52,7 @@ const QueueRow = memo(function QueueRow({
 }: QueueRowProps) {
   const dispatchLocked = item.dispatch.state !== "queued";
   const rowLocked = dispatchLocked || editPending || guidePending;
+  const isCompact = item.kind === "compact";
   const {
     attributes,
     isDragging,
@@ -118,14 +119,17 @@ const QueueRow = memo(function QueueRow({
         </Button>
       </ControlHintTooltip>
       <span
-        className="flex min-w-0 flex-1 items-center gap-2 truncate text-ui-base text-foreground"
+        className={cn(
+          "flex min-w-0 flex-1 items-center gap-2 truncate text-ui-base text-foreground",
+          isCompact ? "font-mono" : null,
+        )}
         title={item.text}
       >
         {/* 队列项正文是 prompt markdown（与消息正文同源），直接复用气泡的
             mention 渲染器：skill / 文件 / 插件引用会显示成胶囊而不是 `[$x](path)` 字面量。
             外层保留 truncate——队列行窄，长胶囊照旧走省略号。 */}
         <span className="truncate">
-          <ConversationUserInputContent text={item.text} />
+          {isCompact ? "/compact" : <ConversationUserInputContent text={item.text} />}
         </span>
       </span>
       {onSendNow ? (
@@ -140,7 +144,7 @@ const QueueRow = memo(function QueueRow({
           onClick={() => onSendNow(item.queueItemId)}
         >
           <ArrowUpFromLine className="size-3.5" />
-          {intl.formatMessage({ id: "chat.queue.sendNow" })}
+          {intl.formatMessage({ id: isCompact ? "chat.queue.runNow" : "chat.queue.sendNow" })}
         </Button>
       ) : null}
       {onGuideItem ? (
@@ -160,7 +164,7 @@ const QueueRow = memo(function QueueRow({
           </Button>
         </ControlHintTooltip>
       ) : null}
-      {onEditItem ? (
+      {onEditItem && !isCompact ? (
         <ControlHintTooltip title={intl.formatMessage({ id: "chat.queue.edit" })}>
           <Button
             type="button"
