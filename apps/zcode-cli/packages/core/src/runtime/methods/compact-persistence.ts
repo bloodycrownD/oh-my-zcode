@@ -1,22 +1,17 @@
-import { createModelId, createModelProviderId } from "@zcode/contracts";
 import {
   CompactPhase,
   CompactReason,
   CompactTrigger,
   CompactTimelineDisplay,
   CompactTimelineStatus,
-  SessionEventType,
-  createMessageId,
   createPartId,
   isCoreError,
-  traceContextToLogContext,
 } from "../deps.js";
 import type {
   CompactBoundaryPayload,
   CompactTimelinePayload,
   MessageId,
   MessageWithParts,
-  Model,
   PartId,
   SessionEvent,
   TraceContext,

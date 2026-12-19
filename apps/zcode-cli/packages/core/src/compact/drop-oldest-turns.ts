@@ -130,7 +130,7 @@ export function estimateEntryTokenCounts(
 ): number[] {
   const entryIndexes = new Map<RuntimeMessageEntry, number>();
   entries.forEach((entry, index) => entryIndexes.set(entry, index));
-  const counts = new Array<number>(entries.length).fill(0);
+  const counts = Array.from<number>({ length: entries.length }).fill(0);
   const projection = buildProviderRequestMessages({
     entries,
     applyCacheControl: false,
