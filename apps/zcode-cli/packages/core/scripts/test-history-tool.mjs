@@ -1771,7 +1771,6 @@ test("T-H12 注册与元数据：builtInTools、ToolEntry 字段与 registerBuil
   assert.deepEqual(HistoryGrepParamSchema.parse({ pattern: "x" }), {
     pattern: "x",
     mode: "literal",
-    path: "/",
     output_mode: "content",
     "-i": false,
     "-n": true,

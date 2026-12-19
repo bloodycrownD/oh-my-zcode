@@ -69,7 +69,8 @@ const historyHandler: ToolHandler = async (input, context) => {
         return await globHistory(parsed.param, loader, options);
       case "grep": {
         // 不指定 path 时只搜当前工作区的会话；显式写 "/" 或 "/sessions" 才搜全库。
-        const rawPath = (input as { param?: { path?: unknown } }).param?.path;
+        // grep 的 path 没有 schema 默认值，「没指定」在这里就是 undefined。
+        const rawPath = parsed.param.path;
         let options: HistorySearchOptions = {
           ...(selfSessionId === undefined ? {} : { selfSessionId }),
           ...(context.abortSignal ? { abortSignal: context.abortSignal } : {}),

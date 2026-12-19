@@ -112,11 +112,14 @@ export const HistoryGrepParamSchema = z
       .describe(
         'How pattern is read: "literal" matches it verbatim (% and _ are ordinary characters); "like" treats % as any run of characters and _ as any single character (SQL LIKE, backslash escapes). Defaults to "literal".',
       ),
+    // 不给默认值：缺省表示「没指定」，检索层据此只搜当前工作区。运行时会用这里的结果调用
+    // 处理器，给了默认值就再也分不出"没指定"和"显式写 /"。
     path: z
       .string()
       .optional()
-      .default("/")
-      .describe("Absolute virtual directory to search from. Defaults to /."),
+      .describe(
+        "Absolute virtual directory to search from. Omit it to search only the current workspace; pass / or /sessions to search every session.",
+      ),
     glob: z.string().optional().describe("Glob pattern restricting which file paths are searched."),
     output_mode: HistoryGrepOutputModeSchema.optional()
       .default("content")
