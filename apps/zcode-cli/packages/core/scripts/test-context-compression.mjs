@@ -387,7 +387,7 @@ test("T-C10 默认策略按窗口换算；窗口未知按 200,000", () => {
   const known = resolveContextCompression(undefined, 100_000);
   assert.equal(known.compressTokens, 65_000);
   assert.equal(known.baselineTokens, 30_000);
-  assert.equal(known.policy.protectedTurns, 3);
+  assert.equal(known.policy.protectedTurns, 5);
   assert.equal(known.policy.fieldCapChars, 1500);
   assert.equal(known.policy.idleMinutes, 60);
   assert.equal(known.policy.enabled, true);
@@ -437,7 +437,7 @@ test("T-C10 换算后初始阈值不小于压缩阈值时两个阈值一起回�
   assert.equal(result.compressTokens, 65_000);
   assert.equal(result.baselineTokens, 30_000);
   assert.equal(result.issues.length, 1);
-  assert.equal(result.policy.protectedTurns, 3, "其余字段不受影响");
+  assert.equal(result.policy.protectedTurns, 5, "其余字段不受影响");
 });
 
 test("闲置分钟数设为 0 被保留；enabled=false 关闭整体", () => {

@@ -62,7 +62,7 @@ export interface ContextCompressionPolicy {
 export const DEFAULT_CONTEXT_COMPRESSION_POLICY: ContextCompressionPolicy = {
   compressThreshold: { value: 65, unit: ContextCompressionThresholdUnit.Percent },
   baselineThreshold: { value: 30, unit: ContextCompressionThresholdUnit.Percent },
-  protectedTurns: 3,
+  protectedTurns: 5,
   fieldCapChars: 1500,
   idleMinutes: 60,
 };

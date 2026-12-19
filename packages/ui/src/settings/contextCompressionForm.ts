@@ -19,7 +19,7 @@ export interface ContextCompressionForm {
 export const CONTEXT_COMPRESSION_DEFAULTS = {
   compressThreshold: { value: 65, unit: "percent" as ContextCompressionUnit },
   baselineThreshold: { value: 30, unit: "percent" as ContextCompressionUnit },
-  protectedTurns: 3,
+  protectedTurns: 5,
   fieldCapChars: 1500,
   idleMinutes: 60,
 } as const;

@@ -22,7 +22,7 @@ test("缺省配置映射为默认表单", () => {
     { value: Number(draft.baselineThreshold.value), unit: draft.baselineThreshold.unit },
     CONTEXT_COMPRESSION_DEFAULTS.baselineThreshold,
   );
-  assert.equal(draft.protectedTurns, "3");
+  assert.equal(draft.protectedTurns, "5");
   assert.equal(draft.fieldCapChars, "1500");
   assert.equal(draft.idleMinutes, "60");
   assert.equal(draft.enabled, true);
