@@ -145,15 +145,17 @@ function createState({ entries, modelResult }) {
 
 /**
  * 驱动续写分支。`options.messages` 是与 entries 不相交的哨兵对象（须知 d）——
- * 生产里它就是折叠产物的 provider 投影（turn-loop 的 buildRuntimeProviderRequestMessages）。
+ * 生产里它是本次请求的 provider 投影（turn-loop 的 buildRuntimeProviderRequestMessages）。
+ * `options.requestEntries` 与生产一致：本次实际请求的条目数组（默认为调用前 entries 的浅拷贝）。
  */
-async function driveContinuation({ entries, modelResult }) {
+async function driveContinuation({ entries, modelResult, requestEntries }) {
   const { runtime, state } = createState({ entries, modelResult });
   const projectionSentinels = [
     { role: "user", content: "SENTINEL-folded-projection-0" },
     { role: "assistant", content: "SENTINEL-folded-projection-1" },
   ];
   const stepResult = await runModelBackedTurnStep.call(runtime, state, {
+    requestEntries: requestEntries ?? [...state.turnRequestState.entries],
     messages: projectionSentinels,
     sourceEntries: [],
     recordedMessages: [],
@@ -299,11 +301,36 @@ test("T-C5: 部分输出为空且无 reasoning 时，entries 只追加续写条�
   );
 });
 
+// ┈┈ T-C6 ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+test("T-C6: 实际请求数组里的一次性附件在续写后保留（query-local 状态从实际请求数组推进）", async () => {
+  const stateEntries = fixtureEntries();
+  const oneOff = requestOnlyAttachment();
+  const requestEntries = [...stateEntries, oneOff];
+  const { state, stepResult } = await driveContinuation({
+    entries: stateEntries,
+    requestEntries,
+    modelResult: {
+      finishReason: "length",
+      providerMetadata: {},
+      text: "被 output-limit 截断的部分输出",
+      usage: nonEmptyUsage(),
+    },
+  });
+
+  assert.equal(stepResult, "output_continuation", "续写分支必须返回 output_continuation");
+  const entriesAfter = state.turnRequestState.entries;
+  assert.ok(
+    entriesAfter.includes(oneOff),
+    "只存在于实际请求数组的一次性附件必须在续写后的请求状态里（不得退回请求前的数组）",
+  );
+});
+
 process.on("exit", (code) => {
   console.log("");
   console.log(
     code === 0
-      ? "TEST PASS — Step 6 output-token continuation state (T-C1/T-C2/T-C5)"
+      ? "TEST PASS — output-token continuation state (T-C1/T-C2/T-C5/T-C6)"
       : `TEST FAIL — Step 6 output-token continuation state (exit code ${code})`,
   );
 });

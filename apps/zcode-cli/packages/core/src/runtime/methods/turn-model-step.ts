@@ -11,7 +11,6 @@ import {
   TurnMachineImpl,
 } from "../deps.js";
 import type { MessageId, ModelNetworkStatusEvent, ModelToolContract } from "../deps.js";
-import { stripLegacySectionTagNotation } from "@zcode/shared";
 import {
   createRuntimeAssistantEntry,
   type RuntimeMessageEntry,
@@ -93,6 +92,7 @@ export async function runModelBackedTurnStep(
     latestRealUserMessageIndex?: number;
     messages: RunModelTextRequestOptions["messages"];
     sourceEntries: readonly (RuntimeMessageEntry | undefined)[];
+    requestEntries: readonly RuntimeMessageEntry[];
     recordedMessages: RunModelTextRequestOptions["messages"];
     tools: ModelToolContract[];
   },
@@ -385,7 +385,7 @@ export async function runModelBackedTurnStep(
         state,
         finalError,
         modelStepIndex,
-        state.turnRequestState.entries,
+        options.requestEntries,
       ))
     ) {
       return "continue";
@@ -467,7 +467,7 @@ export async function runModelBackedTurnStep(
         state,
         contextError,
         modelStepIndex,
-        state.turnRequestState.entries,
+        options.requestEntries,
       )
     ) {
       return "continue";
@@ -528,7 +528,7 @@ export async function runModelBackedTurnStep(
         // 落库前剥掉模型自写的 §N§ 可见前缀：MC 的提示词要求回复以 §N§ 开头，
         // 但那是上下文打标，不属于助手正文。只作用于持久化的这一份——
         // state.modelResponse / text_delta 实时下发保持原文（实时层由 UI 读取时剥）。
-        text: stripLegacySectionTagNotation(state.modelResponse),
+        text: state.modelResponse,
         time: {
           start: modelStartedAt,
           end: Date.now(),
@@ -600,8 +600,9 @@ export async function runModelBackedTurnStep(
   const executableToolCalls = toolCalls.filter((toolCall) => !toolCall.providerExecuted);
   const streamedToolResults = await streamingToolCoordinator.drain(executableToolCalls);
   if (outputTokenContinuation !== "none") {
-    // 续写的请求状态必须保持在 transform 之前的数组上（turn-loop 的 providerEntries），
-    // 折叠产物（下游投影的 provider 请求条目）不得回灌 turnRequestState.entries。
+    // 首次命中 output-limit 时，当前 request 可能带有一次性的 project-memory attachment；
+    // query-local 状态必须从实际请求数组推进，不能退回请求前的数组。
+    state.turnRequestState.entries = options.requestEntries;
     const assistantCommitted = await persistCompletedAssistantStep(this, state, {
       assistantPersistenceAnchor,
       assistantCreatedAt,
