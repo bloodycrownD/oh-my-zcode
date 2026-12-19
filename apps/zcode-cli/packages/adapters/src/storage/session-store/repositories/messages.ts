@@ -564,9 +564,13 @@ const SESSION_INDEX_MAX_SESSIONS = 64;
  * 对话正文关键词检索，下推给 SQLite。
  *
  * 只看 user/assistant 消息的 text part，命中由部分索引 `part_text_search_idx` 提供：全库或
- * 会话较多时强制扫这个索引（真机 8.4 GB 实测全库约 1.1 秒，不碰索引则 24 秒以上）；会话
+ * 会话较多时强制扫这个索引（真机 8.4 GB 实测全库约 1.5 秒，不碰索引则 24 秒以上）；会话
  * 较少时不加强制，让规划器走会话索引（单会话实测 24 毫秒）。
+ * 索引里只有正文与会话 id：WHERE 与 SELECT 里不能再引用 part 的其他列做逐行判断，否则每一
+ * 条索引项都要回大表取整行（真机实测多一个 `json_extract(data,'$.synthetic')` 就从 1.5 秒
+ * 变成 4.5 秒）。需要按其他字段过滤的交给调用方在渲染后的正文上做。
  * `like` 的通配符由调用方决定，这里只负责语义：literal 把 % _ \ 当普通字符；like 保留 % _。
+ * 结果不保证顺序，由调用方按虚拟路径排序。
  */
 export async function searchSessionText(
   db: DatabaseSync,
@@ -599,12 +603,10 @@ export async function searchSessionText(
       from part p${indexSql}
       join message m on m.id = p.message_id
       where json_extract(p.data, '$.type') = 'text'
-        and json_extract(p.data, '$.synthetic') is null
         and ${textExpr} is not null
         and json_extract(m.data, '$.role') in ('user', 'assistant')
         and ${matchSql}
         ${sessionSql}
-      order by p.time_created, p.id
       limit ?
       `,
     )

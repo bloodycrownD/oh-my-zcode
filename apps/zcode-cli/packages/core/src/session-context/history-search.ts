@@ -215,6 +215,7 @@ export async function grepHistory(
   try {
     if (loader.searchSessionText) {
       // 存储层已按正文索引筛过：只为命中的会话加载消息，不受跨会话加载预算限制。
+      // 候选顺序由存储层决定、不保证有序，下面的行级匹配与打包会按虚拟路径重新排序。
       budget.singleSession = true;
       const pushed = await collectStoreSearchedFiles({
         budget,

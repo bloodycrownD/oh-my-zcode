@@ -2,6 +2,7 @@ import type { SessionId } from "@zcode/contracts";
 import type { HistoryLoadBudget } from "./history-render.js";
 import { matchHistoryGlob } from "./history-glob.js";
 import {
+  compareHistoryPaths,
   walkVirtualFiles,
   type HistoryDirEntry,
   type HistoryMessagesLoader,
@@ -104,6 +105,8 @@ export async function collectStoreSearchedFiles(input: {
       files.push(file);
     }
   }
+  // 与 walkVirtualFiles 的返回保持同一顺序，files_with_matches / count 模式按路径列出。
+  files.sort((left, right) => compareHistoryPaths(left.path, right.path));
   return { files, note };
 }
 
