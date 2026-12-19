@@ -23,4 +23,6 @@ export interface HistoryFileRef {
   file: "sessionMeta" | "branchMeta" | "message";
   /** 仅 `message` 文件有：从 1 开始的消息序号。 */
   ordinal?: number;
+  /** 仅 `message` 文件有：对应消息的 id；存储层检索出的命中靠它对回文件。 */
+  messageID?: string;
 }

@@ -935,8 +935,15 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = [
     id: "0024_session_file_change_summaries",
     sql: SESSION_FILE_CHANGE_SUMMARIES_MIGRATION_SQL,
   },
+  {
+    appVersion: "1.0.46",
+    // omz 自有：History 跨会话 grep 的正文索引，见该迁移文件的说明。
+    id: "0025_omz_part_text_search_index",
+    sql: OMZ_PART_TEXT_SEARCH_INDEX_MIGRATION_SQL,
+  },
 ];
 import { OFFICIAL_GLM_SELECTION_MIGRATION_SQL } from "./migrations/0021-official-glm-selection.js";
 import { BACKFILLED_SESSION_REASONING_MIGRATION_SQL } from "./migrations/0022-backfilled-session-reasoning.js";
 import { SESSION_TURN_MANIFEST_MIGRATION_SQL } from "./migrations/0023-session-turn-manifest.js";
 import { SESSION_FILE_CHANGE_SUMMARIES_MIGRATION_SQL } from "./migrations/0024-session-file-change-summaries.js";
+import { OMZ_PART_TEXT_SEARCH_INDEX_MIGRATION_SQL } from "./migrations/0025-omz-part-text-search-index.js";

@@ -41,6 +41,8 @@ import type {
   SessionGoal,
   SessionId,
   SessionInfo,
+  SessionTextSearchInput,
+  SessionTextSearchResult,
   SessionInputDelivery,
   SessionInputRecord,
   SessionInputStatus,
@@ -670,6 +672,9 @@ export class SqliteSessionStore
 
   async messages(input: { sessionID: SessionId }): Promise<MessageWithParts[]> {
     return messageRepository.messages(this.db, input);
+  }
+  async searchSessionText(input: SessionTextSearchInput): Promise<SessionTextSearchResult> {
+    return messageRepository.searchSessionText(this.db, input);
   }
 
   async listSessionMessageIndex(input: {

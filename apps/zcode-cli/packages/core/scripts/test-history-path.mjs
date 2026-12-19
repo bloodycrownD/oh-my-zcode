@@ -197,6 +197,12 @@ function rewindFixture() {
   return { sessions, tree: buildSessionTree(sessions), messagesById };
 }
 
+/** messageID 是检索用的附加字段，这两处只验证文件定位三要素。 */
+function withoutMessageID(file) {
+  const { messageID: _messageID, ...rest } = file;
+  return rest;
+}
+
 async function resolveOk(tree, path, selfSessionId, messagesById = {}) {
   const result = await resolveVirtualPath(path, {
     tree,
@@ -244,7 +250,7 @@ test("T-H2 路径解析：/self 真实嵌套路径与非法段拒绝", async () 
     selfMsg.path,
     "/sessions/sess_alpha/children/sess_wf/children/sess_nested/messages/0001.user.md",
   );
-  assert.deepEqual(selfMsg.node.file, {
+  assert.deepEqual(withoutMessageID(selfMsg.node.file), {
     sessionId: "sess_nested",
     branch: "active",
     file: "message",
@@ -491,9 +497,27 @@ test("T-H3/T-H5 消息文件：命名、model-only 跳过、summary 与目录顺
   assert.deepEqual(
     entries.map((entry) => entry.file),
     [
-      { sessionId: "sess_alpha", branch: "active", file: "message", ordinal: 1 },
-      { sessionId: "sess_alpha", branch: "active", file: "message", ordinal: 2 },
-      { sessionId: "sess_alpha", branch: "active", file: "message", ordinal: 3 },
+      {
+        sessionId: "sess_alpha",
+        branch: "active",
+        file: "message",
+        ordinal: 1,
+        messageID: "msg_a1",
+      },
+      {
+        sessionId: "sess_alpha",
+        branch: "active",
+        file: "message",
+        ordinal: 2,
+        messageID: "msg_a2",
+      },
+      {
+        sessionId: "sess_alpha",
+        branch: "active",
+        file: "message",
+        ordinal: 3,
+        messageID: "msg_a4",
+      },
     ],
   );
   const expectedSummaries = [
@@ -567,7 +591,7 @@ test("T-H3/T-H5 消息文件：命名、model-only 跳过、summary 与目录顺
   );
   assert.equal(msgFile.node.kind, "file");
   assert.equal(msgFile.node.messageRole, "assistant");
-  assert.deepEqual(msgFile.node.file, {
+  assert.deepEqual(withoutMessageID(msgFile.node.file), {
     sessionId: "sess_alpha",
     branch: "active",
     file: "message",
@@ -616,7 +640,7 @@ test("T-H4 分支目录：gen-<branchGeneration>、discarded 残留条件与消�
     ["0001.user.md"],
   );
   assert.deepEqual(
-    activeEntries.map((entry) => entry.file),
+    activeEntries.map((entry) => withoutMessageID(entry.file)),
     [{ sessionId: "sess_rewind", branch: "active", file: "message", ordinal: 1 }],
   );
   assert.ok(activeEntries[0].summary.includes("msg_r1"));
@@ -666,7 +690,7 @@ test("T-H4 分支目录：gen-<branchGeneration>、discarded 残留条件与消�
     ["0001.user.md", "0002.assistant.md"],
   );
   assert.deepEqual(
-    discardedMessages.map((entry) => entry.file),
+    discardedMessages.map((entry) => withoutMessageID(entry.file)),
     [
       { sessionId: "sess_rewind", branch: "discarded", file: "message", ordinal: 1 },
       { sessionId: "sess_rewind", branch: "discarded", file: "message", ordinal: 2 },

@@ -1,4 +1,10 @@
-import type { MessageWithParts, SessionId, SessionInfo } from "@zcode/contracts";
+import type {
+  MessageWithParts,
+  SessionId,
+  SessionInfo,
+  SessionTextSearchInput,
+  SessionTextSearchResult,
+} from "@zcode/contracts";
 import {
   activeSessionMessagesForSession,
   discardedSessionMessagesForSession,
@@ -16,6 +22,11 @@ import type {
 export interface HistoryDataLoader {
   loadSessions(): Promise<readonly SessionInfo[]>;
   loadMessages(sessionId: SessionId): Promise<readonly MessageWithParts[]>;
+  /**
+   * 可选：把关键词匹配下推给存储层，只返回命中的正文。缺省时 grep 退回逐会话加载正文，
+   * 整个会话库很大时会受加载预算限制。
+   */
+  searchSessionText?(input: SessionTextSearchInput): Promise<SessionTextSearchResult>;
 }
 
 export type HistoryRenderResult =

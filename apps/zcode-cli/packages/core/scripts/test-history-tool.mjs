@@ -132,6 +132,19 @@ function makeLoader(data) {
   };
 }
 
+/** 多个关键词分别检索后合并（替代原正则的交替语法）。 */
+async function grepUnion(run, patterns) {
+  const seen = new Map();
+  for (const pattern of patterns) {
+    const output = await run(pattern);
+    const matches = output.matches ?? output.output.matches;
+    for (const match of matches) seen.set(`${match.path}:${match.line}`, match);
+  }
+  return [...seen.values()].sort((a, b) =>
+    a.path < b.path ? -1 : a.path > b.path ? 1 : a.line - b.line,
+  );
+}
+
 async function runHistory(input, data, options = {}) {
   const calls = { listSessions: [], messages: [] };
   const context = {
@@ -275,6 +288,7 @@ test("T-H1 输入 schema 校验：四种 action 合法 param、拒绝非法输�
     "glob",
     "head_limit",
     "limit",
+    "mode",
     "offset",
     "output_mode",
     "path",
@@ -296,6 +310,7 @@ test("T-H1 输入 schema 校验：四种 action 合法 param、拒绝非法输�
   assert.deepEqual(paramKeySets.glob, ["pattern", "path", "limit", "offset"]);
   assert.deepEqual(paramKeySets.grep, [
     "pattern",
+    "mode",
     "path",
     "glob",
     "output_mode",
@@ -848,7 +863,7 @@ test("T-H9 grep：正则、-i、排序与三种 output_mode", async () => {
   assert.equal(upperInsensitive.output.matches.length, 2);
 
   const regex = await runHistory(
-    { action: "grep", param: { path: messagesPath, pattern: "needle\\s+with\\s+more" } },
+    { action: "grep", param: { path: messagesPath, pattern: "needle%with%more", mode: "like" } },
     data,
   );
   assert.equal(regex.output.totalCount, 1);
@@ -1030,7 +1045,12 @@ test("T-H9 grep：head_limit/offset、跨会话树搜索与失败分类", async 
   const page1 = await runHistory(
     {
       action: "grep",
-      param: { path: messagesPath, pattern: "root (first|second)", head_limit: 2, offset: 0 },
+      param: {
+        path: messagesPath,
+        pattern: "root ",
+        head_limit: 2,
+        offset: 0,
+      },
     },
     data,
   );
@@ -1043,7 +1063,12 @@ test("T-H9 grep：head_limit/offset、跨会话树搜索与失败分类", async 
   const page2 = await runHistory(
     {
       action: "grep",
-      param: { path: messagesPath, pattern: "root (first|second)", head_limit: 2, offset: 2 },
+      param: {
+        path: messagesPath,
+        pattern: "root ",
+        head_limit: 2,
+        offset: 2,
+      },
     },
     data,
   );
@@ -1060,11 +1085,15 @@ test("T-H9 grep：head_limit/offset、跨会话树搜索与失败分类", async 
     ],
   );
 
-  const cross = await runHistory(
-    { action: "grep", param: { path: "/sessions", pattern: "grape|kiwi|plum" } },
-    data,
+  const crossMatches = await grepUnion(
+    async (pattern) => {
+      const run = await runHistory({ action: "grep", param: { path: "/sessions", pattern } }, data);
+      return run.output;
+    },
+    ["grape", "kiwi", "plum"],
   );
-  assert.equal(cross.output.totalCount, 3);
+  const cross = { output: { matches: crossMatches } };
+  assert.equal(crossMatches.length, 3);
   assert.deepEqual(
     cross.output.matches.map((match) => match.path),
     [
@@ -1075,15 +1104,13 @@ test("T-H9 grep：head_limit/offset、跨会话树搜索与失败分类", async 
   );
   assert.ok(cross.output.matches.every((match) => match.line === 7));
 
-  const badRegex = await runHistory(
+  // 不再有正则：括号就是普通字符，按字面搜索。
+  const literalParen = await runHistory(
     { action: "grep", param: { path: "/sessions", pattern: "(" } },
     data,
   );
-  assert.equal(badRegex.output.status, "failed");
-  assert.equal(badRegex.output.source, "none");
-  assert.equal(badRegex.output.truncated, false);
-  assert.match(badRegex.output.error, /Invalid regular expression/);
-  assert.match(badRegex.modelContent, /^History grep failed: /);
+  assert.equal(literalParen.output.status, "success");
+  assert.equal(literalParen.output.matches.length, 0);
 
   const fileBase = await runHistory(
     { action: "grep", param: { path: "/sessions/sess_root/meta.md", pattern: "x" } },
@@ -1459,7 +1486,6 @@ test("T-H10 预算：glob/list 累积截断与单条超长路径截断、确定�
     [{ action: "glob", param: { path: "/sessions/sess_root/meta.md", pattern: "*" } }, "failed"],
     [{ action: "grep", param: { path: "/sessions/sess_missing", pattern: "x" } }, "not_found"],
     [{ action: "grep", param: { path: "/sessions/sess_root/meta.md", pattern: "x" } }, "failed"],
-    [{ action: "grep", param: { path: "/sessions", pattern: "(" } }, "failed"],
   ];
   for (const [input, expected] of cases) {
     const run = await runHistory(input, data);
@@ -1744,6 +1770,7 @@ test("T-H12 注册与元数据：builtInTools、ToolEntry 字段与 registerBuil
   });
   assert.deepEqual(HistoryGrepParamSchema.parse({ pattern: "x" }), {
     pattern: "x",
+    mode: "literal",
     path: "/",
     output_mode: "content",
     "-i": false,
@@ -2080,10 +2107,14 @@ test("T-H15 真 SQLite 集成：树嵌套、revert 分支、discarded、list/rea
       ["/sessions/sess_sql_root/messages/0003.user.md"],
     );
 
-    const crossGrep = await runSql({
-      action: "grep",
-      param: { path: "/sessions", pattern: "sqlite child|sqlite fork" },
-    });
+    const crossMatches = await grepUnion(
+      async (pattern) => {
+        const run = await runSql({ action: "grep", param: { path: "/sessions", pattern } });
+        return run.output;
+      },
+      ["sqlite child", "sqlite fork"],
+    );
+    const crossGrep = { output: { matches: crossMatches } };
     assert.deepEqual(
       crossGrep.output.matches.map((match) => match.path),
       [

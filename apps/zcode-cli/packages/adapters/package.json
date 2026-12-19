@@ -96,6 +96,7 @@
     "clean": "node ../../scripts/clean-dist.mjs",
     "test:feature-flag": "node --test scripts/test-feature-flag.mjs",
     "test:compact-storage": "node --import tsx --test scripts/test-compact-storage.mjs",
+    "test:session-text-search": "node --import tsx --no-warnings scripts/test-session-text-search.mjs",
     "test:plugin-marketplace-official-alias": "node scripts/test-plugin-marketplace-official-alias.mjs",
     "test:bash-output-limit": "node --test scripts/test-bash-output-limit.mjs",
     "test:file-change-summaries": "node --import tsx --test scripts/test-file-change-summaries.mjs",

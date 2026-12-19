@@ -7,8 +7,12 @@ import {
   type HistoryOutput,
   type HistoryReadParam,
 } from "@zcode/contracts";
+import {
+  createTextMatcher,
+  collectStoreSearchedFiles,
+  matchesGlob,
+} from "./history-grep-pushdown.js";
 import { rememberGrepLineNumbers } from "./history-format.js";
-import { matchHistoryGlob } from "./history-glob.js";
 import {
   historyFailureOutput,
   packHistoryGlobPaths,
@@ -195,16 +199,7 @@ export async function grepHistory(
   loader: HistoryDataLoader,
   options: HistorySearchOptions = {},
 ): Promise<HistoryOutput> {
-  let matcher: RegExp;
-  try {
-    matcher = new RegExp(param.pattern, param["-i"] ? "i" : "");
-  } catch (error) {
-    return historyFailureOutput(
-      "grep",
-      "failed",
-      `Invalid regular expression: ${errorToMessage(error)}`,
-    );
-  }
+  const matcher = createTextMatcher(param.pattern, param.mode ?? "literal", param["-i"] ?? false);
   const path = param.path ?? "/";
   const outputMode = param.output_mode ?? "content";
   const headLimit = param.head_limit ?? 250;
@@ -216,11 +211,31 @@ export async function grepHistory(
     return historyFailureOutput("grep", "failed", `Path is not a directory: ${resolved.path}`);
   }
   let files: HistoryDirEntry[];
+  let note: string | undefined;
   try {
-    files = await walkVirtualFiles(resolved.node, {
-      loadMessages,
-      onVisit: () => budget.tick(),
-    });
+    if (loader.searchSessionText) {
+      // 存储层已按正文索引筛过：只为命中的会话加载消息，不受跨会话加载预算限制。
+      budget.singleSession = true;
+      const pushed = await collectStoreSearchedFiles({
+        budget,
+        glob: param.glob,
+        loader,
+        loadMessages,
+        matcher,
+        mode: param.mode ?? "literal",
+        ignoreCase: param["-i"] ?? false,
+        pattern: param.pattern,
+        prepared,
+        resolved,
+      });
+      files = pushed.files;
+      note = pushed.note;
+    } else {
+      files = await walkVirtualFiles(resolved.node, {
+        loadMessages,
+        onVisit: () => budget.tick(),
+      });
+    }
   } catch (error) {
     return historySearchErrorOutput("grep", error);
   }
@@ -250,7 +265,7 @@ export async function grepHistory(
     const lines = splitHistoryLines(rendered.content);
     const matchedLines: number[] = [];
     for (let index = 0; index < lines.length; index += 1) {
-      if (matcher.test(lines[index]!)) matchedLines.push(index);
+      if (matcher(lines[index]!)) matchedLines.push(index);
     }
     if (matchedLines.length === 0) continue;
     matchingFiles.push(entry.path);
@@ -277,12 +292,16 @@ export async function grepHistory(
     );
     const output = packHistoryGrepMatches(matches, offset, headLimit);
     rememberGrepLineNumbers(output, param["-n"] !== false);
+    if (note) output.note = note;
     return output;
   }
   const fileItems = outputMode === "files_with_matches" ? matchingFiles : counts;
-  return packHistoryGrepFiles(fileItems, offset, headLimit);
+  const output = packHistoryGrepFiles(fileItems, offset, headLimit);
+  if (note) output.note = note;
+  return output;
 }
 
+/** 一次下推检索最多取回的候选正文条数；达到后在输出里提示缩小范围。 */
 async function prepareTree(loader: HistoryDataLoader): Promise<PreparedHistoryTree> {
   const sessions = await loader.loadSessions();
   const tree = buildSessionTree(sessions);
@@ -313,19 +332,4 @@ function toListEntry(entry: HistoryDirEntry): HistoryListEntry {
   return entry.summary === undefined
     ? { path: entry.path, name: entry.name, kind: entry.kind }
     : { path: entry.path, name: entry.name, kind: entry.kind, summary: entry.summary };
-}
-
-function pathRelativeToBase(filePath: string, basePath: string): string {
-  if (basePath === "/") return filePath.startsWith("/") ? filePath.slice(1) : filePath;
-  const prefix = basePath.endsWith("/") ? basePath : `${basePath}/`;
-  return filePath.startsWith(prefix) ? filePath.slice(prefix.length) : filePath;
-}
-
-function matchesGlob(filePath: string, basePath: string, pattern: string): boolean {
-  if (matchHistoryGlob(filePath, pattern)) return true;
-  return matchHistoryGlob(pathRelativeToBase(filePath, basePath), pattern);
-}
-
-function errorToMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

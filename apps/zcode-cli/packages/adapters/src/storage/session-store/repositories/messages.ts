@@ -10,6 +10,8 @@ import type {
   SessionMessageIndexEntry,
   SessionStorePort,
   SessionToolPartEntry,
+  SessionTextSearchInput,
+  SessionTextSearchResult,
 } from "@zcode/contracts";
 import { decodeMessageRow, decodePartRow, partCreatedAt } from "../codecs.js";
 import { encodeJson } from "../json.js";
@@ -552,5 +554,76 @@ export async function messageWithParts(
   return {
     info: decodeMessageRow(messageRow),
     parts: partRows.map(decodePartRow),
+  };
+}
+
+/** 会话数不超过这个值时走现有的会话索引逐会话取，比扫 200 MB 的正文索引更快。 */
+const SESSION_INDEX_MAX_SESSIONS = 64;
+
+/**
+ * 对话正文关键词检索，下推给 SQLite。
+ *
+ * 只看 user/assistant 消息的 text part，命中由部分索引 `part_text_search_idx` 提供：全库或
+ * 会话较多时强制扫这个索引（真机 8.4 GB 实测全库约 1.1 秒，不碰索引则 24 秒以上）；会话
+ * 较少时不加强制，让规划器走会话索引（单会话实测 24 毫秒）。
+ * `like` 的通配符由调用方决定，这里只负责语义：literal 把 % _ \ 当普通字符；like 保留 % _。
+ */
+export async function searchSessionText(
+  db: DatabaseSync,
+  input: SessionTextSearchInput,
+): Promise<SessionTextSearchResult> {
+  if (input.pattern.length === 0) return { hits: [], truncated: false };
+  const BACKSLASH = String.fromCharCode(92);
+  const escapeLike = (value: string) => value.replace(/[\\%_]/g, (char) => `${BACKSLASH}${char}`);
+  const likePattern =
+    input.mode === "like"
+      ? `%${input.pattern.split(BACKSLASH).join(BACKSLASH + BACKSLASH)}%`
+      : `%${escapeLike(input.pattern)}%`;
+  const textExpr = "json_extract(p.data, '$.text')";
+  const likeSql = `${textExpr} like ? escape '${BACKSLASH}'`;
+  const matchSql =
+    input.ignoreCase || input.mode === "like" ? likeSql : `instr(${textExpr}, ?) > 0`;
+  const matchParams = input.ignoreCase || input.mode === "like" ? [likePattern] : [input.pattern];
+  const sessionIDs = input.sessionIDs ? [...new Set(input.sessionIDs)] : undefined;
+  if (sessionIDs && sessionIDs.length === 0) return { hits: [], truncated: false };
+  const scoped = sessionIDs !== undefined && sessionIDs.length <= SESSION_INDEX_MAX_SESSIONS;
+  const sessionSql = sessionIDs
+    ? `and p.session_id in (${sessionIDs.map(() => "?").join(",")})`
+    : "";
+  const indexSql = scoped ? "" : " indexed by part_text_search_idx";
+  const limit = Math.max(1, Math.floor(input.limit));
+  const rows = db
+    .prepare(
+      `
+      select p.session_id, p.message_id, p.id, json_extract(m.data, '$.role') as role, ${textExpr} as text
+      from part p${indexSql}
+      join message m on m.id = p.message_id
+      where json_extract(p.data, '$.type') = 'text'
+        and json_extract(p.data, '$.synthetic') is null
+        and ${textExpr} is not null
+        and json_extract(m.data, '$.role') in ('user', 'assistant')
+        and ${matchSql}
+        ${sessionSql}
+      order by p.time_created, p.id
+      limit ?
+      `,
+    )
+    .all(...matchParams, ...(sessionIDs ?? []), limit + 1) as unknown as Array<{
+    session_id: string;
+    message_id: string;
+    id: string;
+    role: string;
+    text: string;
+  }>;
+  const truncated = rows.length > limit;
+  return {
+    hits: rows.slice(0, limit).map((row) => ({
+      sessionID: row.session_id as SessionId,
+      messageID: row.message_id as MessageId,
+      partID: row.id as PartId,
+      role: row.role as "user" | "assistant",
+      text: row.text,
+    })),
+    truncated,
   };
 }

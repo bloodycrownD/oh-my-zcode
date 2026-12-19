@@ -102,7 +102,16 @@ export const HistoryGrepParamSchema = z
       .string()
       .min(1)
       .max(4000)
-      .describe("JavaScript regular expression matched line by line across virtual files."),
+      .describe(
+        "Text to find in the conversation body (user and assistant message text; tool calls and tool results are not searched), matched line by line. Not a regular expression.",
+      ),
+    mode: z
+      .enum(["literal", "like"])
+      .optional()
+      .default("literal")
+      .describe(
+        'How pattern is read: "literal" matches it verbatim (% and _ are ordinary characters); "like" treats % as any run of characters and _ as any single character (SQL LIKE, backslash escapes). Defaults to "literal".',
+      ),
     path: z
       .string()
       .optional()
@@ -309,6 +318,8 @@ export const HistoryOutputSchema = z
     totalCount: z.number().int().nonnegative().optional(),
     nextOffset: z.number().int().nonnegative().optional(),
     error: z.string().optional(),
+    /** 非失败的补充说明，例如候选条数达到上限、结果可能不完整。 */
+    note: z.string().optional(),
     path: z.string().optional(),
     content: z.string().optional(),
     startLine: z.number().int().nonnegative().optional(),

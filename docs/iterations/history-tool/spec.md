@@ -125,7 +125,7 @@ date: 2026-12-18
 | | `path?: string` | 默认 `/` | 匹配起点目录（相对 pattern 也基于它） |
 | | `limit?: integer` | 默认 100，1..1000 | 最多返回路径数 |
 | | `offset?: integer` | 默认 0，>=0 | 跳过的匹配序号 |
-| `grep` | `pattern: string` | 必填，1..4000 | JS 正则（逐行匹配；非法正则返回 failed） |
+| `grep` | `pattern: string`、`mode?: "literal" \| "like"`（默认 `literal`） | 必填，1..4000 | 字符串或 SQL LIKE（`%` 任意多字符、`_` 单字符、反斜杠转义），逐行匹配；**不是正则**。只搜 user/assistant 的对话正文，不搜工具调用、工具结果与 `meta.md` |
 | | `path?: string` | 默认 `/` | 搜索起点目录 |
 | | `glob?: string` | — | 进一步限定文件路径的 glob（匹配规范路径或相对 `path` 的路径） |
 | | `output_mode?: "files_with_matches" \| "content" \| "count"` | 默认 `content` | 同标准 Grep 三种模式 |
@@ -246,7 +246,7 @@ docs/iterations/history-tool/spec.md
 - T-H6 — blocking: yes — `list`：根、`/sessions`、会话目录、`messages/`、`branches/`、`children/`、`forks/` 条目与排序；limit/offset 分页与续读；文件当目录报错（映射 Step 4）。
 - T-H7 — blocking: yes — `read`：offset/limit 行读取、总行号、`nextOffset` 续读拼接后与完整文件一致；不存在的路径 not_found；目录 read 失败（映射 Step 4）。
 - T-H8 — blocking: yes — `glob`：`*`、`**`、`?` 匹配；相对/绝对 path 起点；覆盖 `children/`/`forks/`/`branches/`；结果排序、limit/offset 分页（映射 Step 4）。
-- T-H9 — blocking: yes — `grep`：正则、`-i`、`glob`/`path` 限定、`-A/-B/-C` 上下文行、三种 `output_mode`、`head_limit`/`offset`、跨会话树搜索、结果格式与排序、非法正则 failed（映射 Step 4）。
+- T-H9 — blocking: yes — `grep`：正则、`-i`、`glob`/`path` 限定、`-A/-B/-C` 上下文行、三种 `output_mode`、`head_limit`/`offset`、跨会话树搜索、结果格式与排序、非法正则 failed（映射 Step 4）。（2026-12-19 改为字符串与 LIKE 语义：原正则用例改成等价的字面量或 LIKE 用例，交替语法用多次检索合并代替）
 - T-H10 — blocking: yes — 错误、上限与确定性：not_found/failed 分类；四种 action 的返回内容均不超过 102400 字节（含中英文混合与单条超限内容）、截断时 `truncated=true` 且 `nextOffset` 正确、未截断时无 `nextOffset`；重复执行结果顺序一致；输出 JSON schema strict 校验通过（映射 Step 4）。
 - T-H11 — blocking: yes — handler：`formatModelContent` 覆盖四种 action；`sessionStore` 缺失为 ConfigurationError；`context.model` getter 守卫证明不调用模型；handler 返回结构化结果（映射 Step 5）。
 - T-H12 — blocking: yes — 注册与元数据：`builtInTools` 包含 `History`；`readOnly/concurrentSafe/sideEffectScope/permission/resultBudget/timeout` 字段正确；`registerBuiltInTools` 正常注册且不影响 embedded-search/Magic Context 过滤（映射 Step 5）。
@@ -281,3 +281,13 @@ docs/iterations/history-tool/spec.md
 ## 偏差
 
 - 真机验收时模型报告 grep 命中重复：同一批活跃消息同时以 `messages/` 与 `branches/gen-<当前代次>/messages/` 两个路径各命中一次。据此调整 `walkVirtualFiles`：glob/grep 从 `branches/` 之外发起时跳过活跃分支目录（含分支 `meta.md`），搜索起点落在 `branches/` 内时仍遍历活跃分支；`list`/`read` 不受影响。相关测试已同步更新并补充去重用例。
+
+## 偏差记录（2026-12-19 真机发现）
+
+- **跨会话 grep 曾把代理进程撑到内存溢出**：从根路径发起时要逐会话加载全部正文，真机 8.4 GB 的会话库直接内存溢出（退出码 134），且检索主体是同步循环，停止按钮失效。现在把关键词匹配下推给 SQLite：
+  - 迁移 `0025_omz_part_text_search_index` 在 part 表上建部分索引 `part_text_search_idx on part(json_extract(data,'$.text'), session_id) where type='text'`，只收录对话正文。真机副本实测：索引 211 MB，建索引 26 到 28 秒（走现有启动迁移等待页，只在升级后首次启动出现一次），全库检索 1.1 秒（不建索引是 24 秒以上），每写一条正文多 0.3 到 0.7 毫秒。
+  - 会话存储端口新增可选方法 `searchSessionText`；宿主不实现时退回逐会话加载（受 20,000 条加载预算限制）。
+  - 会话数不超过 64 时不强制走正文索引，让规划器用现有的会话索引（单会话实测 24 毫秒）；更多时强制走正文索引。
+  - 排除过两个方案：trigram 全文索引（237 MB、3 字以下中文不可用，只比 1.1 秒快）；默认分词的全文索引对中文是错的（句子中间的词搜不到）。
+  - **去掉正则**：正则是唯一不能下推给 SQLite 的部分。改为字符串（默认）与 LIKE 两种模式，匹配结果与直接在正文上 LIKE 完全一致；`json_extract` 取出的是已解码正文，关键词不需要 JSON 转义。
+- **检索过程中可以中止**：每处理一批文件让出一次事件循环并检查中止信号。

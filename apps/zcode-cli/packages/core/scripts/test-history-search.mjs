@@ -211,6 +211,19 @@ function runGlob(data, param, options = {}) {
   return globHistory(HistoryGlobParamSchema.parse(param), makeLoader(data), options);
 }
 
+/** 多个关键词分别检索后合并（替代原正则的交替语法）。 */
+async function grepUnion(run, patterns) {
+  const seen = new Map();
+  for (const pattern of patterns) {
+    const output = await run(pattern);
+    const matches = output.matches ?? output.output.matches;
+    for (const match of matches) seen.set(`${match.path}:${match.line}`, match);
+  }
+  return [...seen.values()].sort((a, b) =>
+    a.path < b.path ? -1 : a.path > b.path ? 1 : a.line - b.line,
+  );
+}
+
 function runGrep(data, param, options = {}) {
   return grepHistory(HistoryGrepParamSchema.parse(param), makeLoader(data), options);
 }
@@ -835,7 +848,8 @@ test("T-H9 grep：正则、-i、排序与三种 output_mode", async () => {
 
   const regex = await runGrep(data, {
     path: messagesPath,
-    pattern: "needle\\s+with\\s+more",
+    pattern: "needle%with%more",
+    mode: "like",
   });
   assert.equal(regex.totalCount, 1);
   assert.deepEqual(
@@ -846,18 +860,19 @@ test("T-H9 grep：正则、-i、排序与三种 output_mode", async () => {
   const multiline = await runGrep(data, { path: messagesPath, pattern: "before\\nroot" });
   assert.equal(multiline.totalCount, 0);
 
-  const multiLineSorted = await runGrep(data, { path: messagesPath, pattern: "root|line" });
-  assert.equal(multiLineSorted.totalCount, 7);
+  const multiLineSorted = await runGrep(data, {
+    path: messagesPath,
+    pattern: "root%",
+    mode: "like",
+  });
+  assert.equal(multiLineSorted.totalCount, 4);
   assert.deepEqual(
     multiLineSorted.matches.map((match) => [match.path, match.line]),
     [
       [path1, 7],
       [path2, 7],
       [path3, 7],
-      [path4, 7],
       [path4, 8],
-      [path4, 9],
-      [path4, 10],
     ],
   );
 
@@ -1040,8 +1055,13 @@ test("T-H9 grep：-A/-B/-C 上下文同文件边界、glob/path 限定、-n 与�
     "/sessions/sess_root/children/sess_side/messages/0001.user.md",
   );
 
-  const cross = await runGrep(data, { path: "/sessions", pattern: "grape|kiwi|plum" });
-  assert.equal(cross.totalCount, 3);
+  const cross = {
+    matches: await grepUnion(
+      (pattern) => runGrep(data, { path: "/sessions", pattern }),
+      ["grape", "kiwi", "plum"],
+    ),
+  };
+  assert.equal(cross.matches.length, 3);
   assert.deepEqual(
     cross.matches.map((entry) => entry.path),
     [
@@ -1063,14 +1083,10 @@ test("T-H9 grep：-A/-B/-C 上下文同文件边界、glob/path 限定、-n 与�
     [["/sessions/sess_root/children/sess_child/children/sess_grandchild/messages/0001.user.md", 7]],
   );
 
-  const badRegex = await runGrep(data, { path: "/sessions", pattern: "(" });
-  assert.equal(badRegex.status, "failed");
-  assert.equal(badRegex.source, "none");
-  assert.equal(badRegex.truncated, false);
-  assert.equal(badRegex.totalCount, undefined);
-  assert.equal(badRegex.nextOffset, undefined);
-  assert.match(badRegex.error, /Invalid regular expression/);
-  assert.match(assertBudget(badRegex), /^History grep failed: /);
+  // 不再有正则：括号就是普通字符，按字面搜索，没有命中也不是失败。
+  const literalParen = await runGrep(data, { path: "/sessions", pattern: "(" });
+  assert.equal(literalParen.status, "success");
+  assert.equal(literalParen.matches.length, 0);
 
   const fileBase = await runGrep(data, {
     path: "/sessions/sess_root/meta.md",
@@ -1096,7 +1112,8 @@ test("T-H9 grep：head_limit/offset 续读与三种模式分页", async () => {
 
   const page1 = await runGrep(data, {
     path: messagesPath,
-    pattern: "root (first|second)",
+    pattern: "root%",
+    mode: "like",
     head_limit: 2,
     offset: 0,
   });
@@ -1109,7 +1126,8 @@ test("T-H9 grep：head_limit/offset 续读与三种模式分页", async () => {
 
   const page2 = await runGrep(data, {
     path: messagesPath,
-    pattern: "root (first|second)",
+    pattern: "root%",
+    mode: "like",
     head_limit: 2,
     offset: 2,
   });
@@ -1129,7 +1147,8 @@ test("T-H9 grep：head_limit/offset 续读与三种模式分页", async () => {
 
   const beyond = await runGrep(data, {
     path: messagesPath,
-    pattern: "root (first|second)",
+    pattern: "root%",
+    mode: "like",
     head_limit: 2,
     offset: 10,
   });
@@ -1518,7 +1537,6 @@ test("T-H10 确定性、排序 tie-break、状态分类与 strict 输出校验",
       () => runGrep(data, { path: "/sessions/sess_root/messages/0004.assistant.md", pattern: "x" }),
       "failed",
     ],
-    [() => runGrep(data, { path: "/sessions", pattern: "(" }), "failed"],
   ];
   for (const [execute, expected] of cases) {
     const output = await execute();
@@ -1585,9 +1603,13 @@ test("T-H8/T-H9 搜索去重：branches 之外跳过活跃分支，branches 起�
     "搜索起点在 branches 之外时不应返回活跃分支路径",
   );
 
-  const multiSession = await runGrep(data, { path: "/sessions", pattern: "grape|kiwi|plum" });
-  assert.equal(multiSession.status, "success");
-  assert.equal(multiSession.totalCount, 3);
+  const multiSession = {
+    matches: await grepUnion(
+      (pattern) => runGrep(data, { path: "/sessions", pattern }),
+      ["grape", "kiwi", "plum"],
+    ),
+  };
+  assert.equal(multiSession.matches.length, 3);
   assert.equal(
     new Set(multiSession.matches.map((match) => match.path)).size,
     multiSession.matches.length,
@@ -1699,4 +1721,129 @@ test("检索过程中收到中止信号时抛出中止，而不是继续跑完",
     { abortSignal: controller.signal },
   );
   await assert.rejects(pending, (error) => error?.name === "AbortError");
+});
+
+// ─── 存储层下推检索 ────────────────────────────────────────────────────────────
+
+test("存储层能下推时：只为命中的会话加载消息，不受跨会话加载预算限制", async () => {
+  const sessions = [];
+  const messagesBySession = {};
+  for (let index = 0; index < 40; index += 1) {
+    const id = `sess_push_${index}`;
+    sessions.push(sessionInfo(id));
+    messagesBySession[id] = Array.from({ length: 600 }, (_, messageIndex) =>
+      textMessage(id, "user", `msg_${index}_${messageIndex}`, `plain ${messageIndex}`),
+    );
+  }
+  // 命中落在两个会话上，其中一个有 600 条消息，总量远超 20,000 条的跨会话预算。
+  messagesBySession.sess_push_7[3] = textMessage("sess_push_7", "user", "msg_7_3", "rare token");
+  messagesBySession.sess_push_30[590] = textMessage(
+    "sess_push_30",
+    "assistant",
+    "msg_30_590",
+    "another rare token here",
+  );
+  const calls = { loadSessions: 0, loadMessages: [], searchInputs: [] };
+  const base = makeLoader({ sessions, messagesBySession }, calls);
+  const loader = {
+    ...base,
+    searchSessionText: async (input) => {
+      calls.searchInputs.push(input);
+      const hits = [];
+      for (const [sessionId, messages] of Object.entries(messagesBySession)) {
+        for (const message of messages) {
+          const text = message.parts[0].text.toLowerCase();
+          const needle = input.pattern.toLowerCase();
+          const hit = input.mode === "like" ? text.includes(needle) : text.includes(needle);
+          if (hit) {
+            hits.push({
+              sessionID: sessionId,
+              messageID: message.info.id,
+              partID: message.parts[0].id,
+              role: message.info.role,
+              text: message.parts[0].text,
+            });
+          }
+        }
+      }
+      return { hits, truncated: false };
+    },
+  };
+  const output = await grepHistory(HistoryGrepParamSchema.parse({ pattern: "rare token" }), loader);
+  assert.equal(output.status, "success");
+  assert.equal(output.totalCount, 2);
+  assert.deepEqual(
+    output.matches.map((match) => match.path),
+    [
+      "/sessions/sess_push_30/messages/0591.assistant.md",
+      "/sessions/sess_push_7/messages/0004.user.md",
+    ],
+  );
+  // 只有命中的两个会话被读了消息。
+  assert.deepEqual([...calls.loadMessages].sort(), ["sess_push_30", "sess_push_7"]);
+  assert.equal(output.truncated, false);
+  assert.equal(output.note, undefined);
+  // 下推时带上了模式与大小写选项，没有限定会话（从根路径发起）。
+  assert.equal(calls.searchInputs.length, 1);
+  assert.equal(calls.searchInputs[0].mode, "literal");
+  assert.equal(calls.searchInputs[0].ignoreCase, false);
+  assert.equal(calls.searchInputs[0].sessionIDs, undefined);
+});
+
+test("存储层下推：限定路径只检索该子树的会话，glob 仍生效，候选达上限时给出提示", async () => {
+  const data = standardData();
+  const inputs = [];
+  let truncateNext = false;
+  const loader = {
+    ...makeLoader(data),
+    searchSessionText: async (input) => {
+      inputs.push(input);
+      const needle = input.ignoreCase ? input.pattern.toLowerCase() : input.pattern;
+      const hits = [];
+      for (const sessionId of input.sessionIDs ?? Object.keys(data.messagesBySession)) {
+        for (const message of data.messagesBySession[sessionId] ?? []) {
+          for (const part of message.parts) {
+            if (part.type !== "text" || part.ignored) continue;
+            const text = input.ignoreCase ? part.text.toLowerCase() : part.text;
+            if (text.includes(needle)) {
+              hits.push({
+                sessionID: sessionId,
+                messageID: message.info.id,
+                partID: part.id,
+                role: message.info.role,
+                text: part.text,
+              });
+            }
+          }
+        }
+      }
+      return { hits: hits.slice(0, input.limit), truncated: truncateNext };
+    },
+  };
+
+  const scoped = await grepHistory(
+    HistoryGrepParamSchema.parse({ path: "/sessions/sess_root/children", pattern: "grape" }),
+    loader,
+  );
+  assert.deepEqual(inputs.at(-1).sessionIDs, ["sess_child", "sess_grandchild", "sess_side"]);
+  assert.deepEqual(
+    scoped.matches.map((match) => match.path),
+    ["/sessions/sess_root/children/sess_child/messages/0001.user.md"],
+  );
+
+  const withGlob = await grepHistory(
+    HistoryGrepParamSchema.parse({ path: "/", pattern: "root%", mode: "like", glob: "**/meta.md" }),
+    loader,
+  );
+  // 命中的是消息文件，glob 只放行 meta.md：没有结果，但也不是失败。
+  assert.equal(withGlob.status, "success");
+  assert.equal(withGlob.totalCount, 0);
+
+  truncateNext = true;
+  const truncated = await grepHistory(
+    HistoryGrepParamSchema.parse({ path: "/", pattern: "needle" }),
+    loader,
+  );
+  assert.equal(truncated.status, "success");
+  assert.match(truncated.note, /results are incomplete/);
 });

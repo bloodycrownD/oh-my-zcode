@@ -191,6 +191,7 @@ function messageEntries(
       branch,
       file: "message",
       ordinal,
+      messageID: message.info.id,
     };
     return fileEntry(`${dirPath}/${name}`, name, file, `${message.info.role} ${message.info.id}`);
   });

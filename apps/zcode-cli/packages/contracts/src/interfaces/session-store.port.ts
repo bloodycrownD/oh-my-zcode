@@ -1307,8 +1307,45 @@ export interface TurnManifestStorePort {
   readTurnManifest(input: TurnManifestReadInput): Promise<TurnManifestReadResult>;
 }
 
+/**
+ * History 工具跨会话 grep 的下推查询：只看 user/assistant 消息的 text part（对话正文），
+ * 不读工具调用与结果。pattern 的语义由 mode 决定：literal 是原样子串，like 是 SQL LIKE
+ * （% 任意多字符、_ 单字符，反斜杠转义）。ignoreCase 只对 ASCII 字母生效（SQLite LIKE 的规则）。
+ * 可选：旧宿主/内存 store 不实现，调用方退回逐会话加载正文。
+ */
+export interface SessionTextSearchInput {
+  pattern: string;
+  mode: "literal" | "like";
+  ignoreCase: boolean;
+  /** 缺省为全库。实现可按会话数量选择走正文索引还是会话索引。 */
+  sessionIDs?: readonly SessionId[];
+  /** 最多返回的候选条数；达到上限表示结果不完整。 */
+  limit: number;
+}
+
+export interface SessionTextSearchHit {
+  sessionID: SessionId;
+  messageID: MessageId;
+  partID: PartId;
+  role: "user" | "assistant";
+  text: string;
+}
+
+export interface SessionTextSearchResult {
+  hits: SessionTextSearchHit[];
+  /** 命中条数达到 limit：调用方应提示缩小范围。 */
+  truncated: boolean;
+}
+
 export interface SessionStorePort {
   createSession(input: CreateSessionInput): Promise<SessionInfo>;
+  /**
+   * 对话正文的关键词检索，下推给存储层（可选：旧宿主/内存 store 不实现）。
+   *
+   * 为什么需要：跨会话 grep 若逐会话加载全部正文，整个会话库会把代理进程撑到内存溢出
+   * （真机 8.4 GB 实测）。SQLite 实现走只收录 text part 的部分索引，全库约 1 秒。
+   */
+  searchSessionText?(input: SessionTextSearchInput): Promise<SessionTextSearchResult>;
   /**
    * 冷开「文件变更摘要」的持久缓存（可选：旧宿主/内存 store 不实现）。
    *
