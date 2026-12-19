@@ -62,7 +62,7 @@ date: 2026-12-19
   | `protectedTurns` | 整数 1–20 | 3 | 最近若干回合不裁不截 |
   | `fieldCapChars` | 整数 200–20000 | 1500 | 单个工具输入字段/结果保留的字符上限 |
 
-  - 自动值在窗口未知时回落到 128,000。校验 `baselineThresholdTokens < compressThresholdTokens`（两者都显式时），不满足则整体回落默认值并记一条警告日志。
+  - 自动值在窗口未知时回落到 200,000——与产品已有的模型窗口兜底一致（设置页新增模型与旧配置缺窗口时都按 200,000 写入/读取），不另立数字。校验 `baselineThresholdTokens < compressThresholdTokens`（两者都显式时），不满足则整体回落默认值并记一条警告日志。
   - 新会话、新子代理、新工作流子运行时在创建运行时时读取配置；**运行中的会话不热更新**（修改后对之后新建的会话生效）。
 
 ### B. 移除 magic-context：按清单整删 + 改引用 + 机械验收
@@ -72,7 +72,7 @@ date: 2026-12-19
 - **原生 `# Memory` 段恢复**：`core/src/context/builder.ts:100, 167-176` 目前在 magic-context 段在场时抑制原生记忆段。移除后恢复为直接使用 `memoryRoot` / `memoryIndexContent`，否则两套记忆提示都没了。
 - **旧标签剥离保留并改名**：`packages/shared/src/text/magic-context-tag.ts` 改名为 `text/legacy-section-tag.ts`，函数改为 `stripLegacySectionTagNotation` / `stripLegacySectionTagPrefix` / `hasLegacySectionTagNotation`，行为不变，调用点同步改名。理由是旧历史的可见性。
 - **轨迹面板的历史兼容保留**：`packages/ui/src/ModelTrajectoryTurns.ts`、`ModelTrajectoryWireFilter.ts` 里识别旧注入包裹与占位文本的逻辑保留（旧会话的轨迹回放仍需要），只清理注释里的 magic-context 字样。
-- **旁路模型请求原语保留**：`runSidecarModelRequest` 与服务商流式实现里的 `preserveProviderStreamBoundaries` 传播（adapters 约 30 处）不动。它不带 magic-context 命名，删它要碰所有服务商的流式边界，风险与收益不成比例；只删它的唯一调用方 historian。`core/src/index.ts:195-198` 的注释改为中性说明。
+- **旁路模型请求原语保留**：`runSidecarModelRequest` 与服务商流式实现里的 `preserveProviderStreamBoundaries` 传播（adapters 约 30 处）不动。它是上游原生能力（上游参照快照里就有，约 74 处），不是为 magic-context 引入的，不属于移除范围；只删它在 bootstrap 里的唯一调用方 historian。`core/src/index.ts:195-198` 的注释改为中性说明。
 - **旧"应用记忆"开关的归零迁移**：`useRetireLegacyMemorySwitch` 现在挂在"记忆"设置分区上，分区删了它就不再触发。把它改到应用加载设置时执行一次（不看当前在哪个分区），避免旧用户配置里的 `memoryEnabled: true` 继续被送到运行时。
 - **协议字段**：删除 `availability.ctx*`、`usage.magicContext`、`ctxCommand` 结果分支。桌面端与内嵌代理同批发布，不保留跨版本兼容。
 - **旧用户数据不清理**：`~/.omz/cli/db/magic-context.db` 及相关目录留在原处，不再被读取。旧的 `magicContext` 配置键留在文件里，不报错。不做一次性删除，避免不可逆操作。
@@ -189,7 +189,7 @@ packages/services/src/zcode-agent/context-compression-workspace-methods.ts
 - T-C7 — blocking: yes — 可调用工具清单里没有 `History` 时，提示文本不含"History"；有则含（Step 2）。
 - T-C8 — blocking: yes — 幂等：对同一输入调用两次结果逐项相等；输入条目未被修改（Step 2）。
 - T-C9 — blocking: yes — 回合切分：连续多条工具结果归属同一回合；附件与提醒条目归属所在位置；续写条目随其后条目（Step 1）。
-- T-C10 — blocking: yes — 配置校验：显式阈值下 `baseline >= compress` 时回落默认值；自动阈值在窗口已知与未知时分别取窗口比例与 128,000 比例（Step 4）。
+- T-C10 — blocking: yes — 配置校验：显式阈值下 `baseline >= compress` 时回落默认值；自动阈值在窗口已知与未知时分别取窗口比例与 200,000 比例（Step 4）。
 - T-C11 — blocking: yes — 触发判定基于原始历史的估算：对"上一次请求已被压缩、条目上的实测用量低于阈值"的输入，仍判定需要压缩，不抖动（Step 1/3）。
 
 继承（`test-context-compression-inheritance.mjs`）：
