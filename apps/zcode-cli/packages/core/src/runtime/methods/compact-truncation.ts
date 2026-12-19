@@ -32,7 +32,9 @@ import {
   dropOldestTurnsForRequest,
   estimateEntryTokenCounts,
   insertTruncatedNotice,
+  throwProtectedZoneExceeded,
 } from "../../compact/drop-oldest-turns.js";
+import { estimateTokens } from "../../context/utils.js";
 import { isCompactPreservableSessionMessage } from "../../agent/compact-session.js";
 import { activeSessionMessages } from "../../agent/session-history-hydrator.js";
 import { rebuildContextPrefix } from "./context-refresh.js";
@@ -91,7 +93,7 @@ export async function truncateOldestTurns(
   const requestDrop = dropOldestTurnsForRequest({
     entries: options.entries,
     baselineTokens: compression.baselineTokens,
-    protectedTurns: compression.policy.protectedTurns,
+    protectedMessages: compression.policy.protectedMessages,
     useMidConversationSystem,
     dropAllRemovable: options.dropAllRemovable,
   });
@@ -107,7 +109,7 @@ export async function truncateOldestTurns(
       ? undefined
       : await loadPersistedCut(runtime, {
           baselineTokens: compression.baselineTokens,
-          minRounds: compression.policy.protectedTurns,
+          minMessages: compression.policy.protectedMessages,
           dropAll: options.dropAllRemovable === true,
         });
   if (!persisted) {
@@ -136,6 +138,13 @@ export async function truncateOldestTurns(
       postTokenCount: estimate(entries),
       noticeText,
     };
+  }
+  if (options.dropAllRemovable !== true && persisted.keptTokens > compression.baselineTokens) {
+    throwProtectedZoneExceeded({
+      postTokenCount: persisted.keptTokens,
+      baselineTokens: compression.baselineTokens,
+      protectedMessages: compression.policy.protectedMessages,
+    });
   }
   if (persisted.kept.length === 0 || persisted.droppedMessageCount === 0) {
     return notApplied(options.entries, preTokenCount, noticeText);
@@ -226,16 +235,19 @@ function notApplied(
 interface PersistedCut {
   active: MessageWithParts[];
   kept: MessageWithParts[];
+  /** 保留段的估算 token 数。 */
+  keptTokens: number;
   droppedMessageCount: number;
 }
 
 /**
- * 在持久化的活跃消息里，从最新一轮往前收，直到装满初始阈值；至少留 minRounds 轮
- * （保护区）。dropAll 时只留保护区。返回 undefined 表示这次不能按持久化消息截。
+ * 在持久化的活跃消息里，从最新的消息往前收，直到再加一条就会超过初始阈值；至少留 minMessages
+ * 条（保护区）。收的范围会向前对齐到回合起点，不会砍出半个回合。dropAll 时只留保护区。
+ * 返回 undefined 表示这次不能按持久化消息截。
  */
 async function loadPersistedCut(
   runtime: AgentRuntimeInternal,
-  limits: { baselineTokens: number; minRounds: number; dropAll: boolean },
+  limits: { baselineTokens: number; minMessages: number; dropAll: boolean },
 ): Promise<PersistedCut | undefined> {
   if (!runtime.sessionStore) return undefined;
   const [session, messages] = await Promise.all([
@@ -246,40 +258,45 @@ async function loadPersistedCut(
   if (session?.revert) return undefined;
   const active = activeSessionMessages(messages ?? []).filter(isCompactPreservableSessionMessage);
   const rounds = groupByAssistantStartedRounds(active, (message) => message.info.role);
-  if (rounds.length <= limits.minRounds && !limits.dropAll)
-    return { active, kept: active, droppedMessageCount: 0 };
-  const sizes = rounds.map((round) => Math.ceil(persistedChars(round) / 4));
+  const sizes = rounds.map((round) => persistedTokens(round));
+  const counts = rounds.map((round) => round.length);
   let start = rounds.length - 1;
   let total = sizes[start] ?? 0;
+  let keptMessages = counts[start] ?? 0;
   while (start > 0) {
-    const keptRounds = rounds.length - start;
-    const mustKeep = keptRounds < limits.minRounds;
+    const mustKeep = keptMessages < limits.minMessages;
     if (!mustKeep && (limits.dropAll || total + (sizes[start - 1] ?? 0) > limits.baselineTokens)) {
       break;
     }
     start -= 1;
     total += sizes[start] ?? 0;
+    keptMessages += counts[start] ?? 0;
   }
   const kept = rounds.slice(start).flat();
-  return { active, kept, droppedMessageCount: active.length - kept.length };
+  return {
+    active,
+    kept,
+    keptTokens: total,
+    droppedMessageCount: active.length - kept.length,
+  };
 }
 
-/** 模型会看到的正文规模：文本、推理、工具入参与工具输出。 */
-function persistedChars(messages: readonly MessageWithParts[]): number {
-  let chars = 0;
+/** 模型会看到的正文规模（token）：文本、推理、工具入参与工具输出，中文按两个字符一个 token。 */
+function persistedTokens(messages: readonly MessageWithParts[]): number {
+  let tokens = 0;
   for (const message of messages) {
     for (const part of message.parts as unknown as Array<Record<string, unknown>>) {
       if (part.type === "text" || part.type === "reasoning") {
-        chars += String(part.text ?? "").length;
+        tokens += estimateTokens(String(part.text ?? ""));
       } else if (part.type === "tool") {
         const state = (part.state ?? {}) as Record<string, unknown>;
-        chars += JSON.stringify(state.input ?? "").length;
+        tokens += estimateTokens(JSON.stringify(state.input ?? ""));
         const output = state.output;
-        chars += typeof output === "string" ? output.length : JSON.stringify(output ?? "").length;
+        tokens += estimateTokens(typeof output === "string" ? output : JSON.stringify(output ?? ""));
       }
     }
   }
-  return chars;
+  return tokens;
 }
 
 function preservedSegmentFor(

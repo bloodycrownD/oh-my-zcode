@@ -1,5 +1,5 @@
 import { CompactTrigger } from "@zcode/contracts";
-import { ESTIMATED_TOKEN_CHAR_DIVISOR } from "@zcode/shared";
+import { estimateTokens } from "../context/utils.js";
 import type {
   CompactBoundaryPayload,
   CompactPhase,
@@ -105,15 +105,16 @@ export function buildManualCompactBoundary(
 
 export function estimateMessageTokens(messages: readonly CompactModelMessage[]): number {
   return messages.reduce((total, message) => {
-    let estimatedCharacterCount = modelMessageContentToTokenEstimateText(message.content).length;
+    // 中文按每两个字符一个 token 估：统一按四个字符一个 token 会让中文会话的占用被低估近一半。
+    let estimated = estimateTokens(modelMessageContentToTokenEstimateText(message.content));
     // assistant toolCalls 独立保存在 content 之外，旧估算只读取 content，
     // 大型工具入参会被完整发给 provider，却在 auto compact 和 preflight 中计为 0。
     for (const toolCall of message.toolCalls ?? []) {
-      estimatedCharacterCount += (
-        toolCall.name + stringifyToolCallInputForTokenEstimate(toolCall.input)
-      ).length;
+      estimated += estimateTokens(
+        toolCall.name + stringifyToolCallInputForTokenEstimate(toolCall.input),
+      );
     }
-    return total + Math.ceil(estimatedCharacterCount / ESTIMATED_TOKEN_CHAR_DIVISOR);
+    return total + estimated;
   }, 0);
 }
 

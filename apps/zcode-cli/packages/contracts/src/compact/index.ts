@@ -51,8 +51,8 @@ export interface ContextCompressionPolicy {
   compressThreshold: ContextCompressionThreshold;
   /** 第一级后仍超过则截掉最早的回合（第二级），也是系统提示词加工具定义的上限。 */
   baselineThreshold: ContextCompressionThreshold;
-  /** 最近若干回合不裁不截。 */
-  protectedTurns: number;
+  /** 最近多少条消息不裁不截（保护区）。 */
+  protectedMessages: number;
   /** 单个工具输入字段/结果保留的字符上限。 */
   fieldCapChars: number;
   /** 闲置多少分钟后触发第一级；0 为关闭。 */
@@ -62,7 +62,7 @@ export interface ContextCompressionPolicy {
 export const DEFAULT_CONTEXT_COMPRESSION_POLICY: ContextCompressionPolicy = {
   compressThreshold: { value: 65, unit: ContextCompressionThresholdUnit.Percent },
   baselineThreshold: { value: 30, unit: ContextCompressionThresholdUnit.Percent },
-  protectedTurns: 5,
+  protectedMessages: 20,
   fieldCapChars: 1500,
   idleMinutes: 60,
 };
@@ -70,7 +70,7 @@ export const DEFAULT_CONTEXT_COMPRESSION_POLICY: ContextCompressionPolicy = {
 export const CONTEXT_COMPRESSION_LIMITS = {
   percent: { min: 5, max: 95 },
   tokens: { min: 10_000, max: 10_000_000 },
-  protectedTurns: { min: 1, max: 20 },
+  protectedMessages: { min: 1, max: 200 },
   fieldCapChars: { min: 200, max: 20_000 },
   idleMinutes: { min: 0, max: 1440 },
 } as const;

@@ -96,12 +96,12 @@ export function resolveContextCompression(
     issues,
     "baselineThreshold",
   );
-  const protectedTurns = resolveBoundedInt(
-    input?.protectedTurns,
-    defaults.protectedTurns,
-    CONTEXT_COMPRESSION_LIMITS.protectedTurns,
+  const protectedMessages = resolveBoundedInt(
+    input?.protectedMessages,
+    defaults.protectedMessages,
+    CONTEXT_COMPRESSION_LIMITS.protectedMessages,
     issues,
-    "protectedTurns",
+    "protectedMessages",
   );
   const fieldCapChars = resolveBoundedInt(
     input?.fieldCapChars,
@@ -140,7 +140,7 @@ export function resolveContextCompression(
       enabled: input?.enabled !== false,
       compressThreshold,
       baselineThreshold,
-      protectedTurns,
+      protectedMessages,
       fieldCapChars,
       idleMinutes,
     },

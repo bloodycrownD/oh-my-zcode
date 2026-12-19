@@ -3595,8 +3595,9 @@ const zhCN: Record<string, string> = {
   "settings.contextCompression.baselineThreshold": "初始阈值",
   "settings.contextCompression.baselineThresholdDescription":
     "压缩后仍超过则截掉最早的回合；系统提示词加工具定义超过它时，发消息会报错。",
-  "settings.contextCompression.protectedTurns": "保护区回合数",
-  "settings.contextCompression.protectedTurnsDescription": "最近这么多回合不裁不截。",
+  "settings.contextCompression.protectedMessages": "保护区消息数",
+  "settings.contextCompression.protectedMessagesDescription":
+    "最近这么多条消息不裁不截；截断最早的对话只能截到它为止，砍到这里仍超过初始阈值会直接报错。",
   "settings.contextCompression.fieldCapChars": "单字段字符上限",
   "settings.contextCompression.fieldCapCharsDescription":
     "工具输入字段与工具结果超过该长度时截短。",

@@ -3841,9 +3841,9 @@ const enUS: Record<string, string> = {
   "settings.contextCompression.baselineThreshold": "Baseline threshold",
   "settings.contextCompression.baselineThresholdDescription":
     "If still above after trimming, the earliest turns are dropped; if the system prompt plus tool definitions exceed it, sending a message fails.",
-  "settings.contextCompression.protectedTurns": "Protected turns",
-  "settings.contextCompression.protectedTurnsDescription":
-    "The most recent turns are never trimmed or dropped.",
+  "settings.contextCompression.protectedMessages": "Protected messages",
+  "settings.contextCompression.protectedMessagesDescription":
+    "The most recent messages are never trimmed or dropped; dropping the earliest turns stops here, and going past this point above the baseline threshold fails the turn.",
   "settings.contextCompression.fieldCapChars": "Per-field character cap",
   "settings.contextCompression.fieldCapCharsDescription":
     "Tool input fields and results longer than this are trimmed.",

@@ -12,7 +12,7 @@ import { estimateMessageTokens } from "./manual.js";
 export const MICROCOMPACT_TRUNCATION_MARK = "[已截断";
 export const DEFAULT_MICROCOMPACT_IDLE_THRESHOLD_MINUTES = 60;
 export const DEFAULT_MICROCOMPACT_MIN_TOKEN_SAVINGS = 256;
-export const DEFAULT_MICROCOMPACT_PROTECTED_TURNS = 3;
+export const DEFAULT_MICROCOMPACT_PROTECTED_MESSAGES = 20;
 export const DEFAULT_MICROCOMPACT_FIELD_CAP_CHARS = 1500;
 export const DEFAULT_MICROCOMPACT_RESULT_TRUNCATE_NOTICE =
   "\n[已截断：原长 {length} 字符，完整内容可用 History 工具查看]";
@@ -27,7 +27,7 @@ export interface LocalMicrocompactPolicyConfig {
   compactableToolNames?: readonly string[];
   clearErrorResults?: boolean;
   minTokenSavings?: number;
-  protectedTurns?: number;
+  protectedMessages?: number;
   fieldCapChars?: number;
   /** 不看阈值与闲置时间直接触发（手动 /compact、提示过长恢复）。 */
   force?: boolean;
@@ -81,7 +81,7 @@ interface ToolInputCandidate {
 }
 
 /**
- * 第一级程序化压缩：把保护区之外过长的工具结果与工具调用输入截断到字符上限。
+ * 第一级程序化压缩：把保护区（最近 N 条消息）之外过长的工具结果与工具调用输入截断到字符上限。
  * 消息条数不变，工具调用 id、名称、报错标记都不变，输入仍是合法 JSON 对象。
  */
 export function maybeLocalMicrocompactMessages<T extends LocalMicrocompactMessage>(input: {
@@ -89,8 +89,6 @@ export function maybeLocalMicrocompactMessages<T extends LocalMicrocompactMessag
   lastAssistantCompletedAtMs?: number;
   messages: readonly T[];
   resolveToolResultName?: (message: T, index: number) => string | undefined;
-  /** 判定某条消息是否是一个新回合的起点；缺省按 user 角色计。 */
-  isTurnStart?: (message: T, index: number) => boolean;
   nowMs?: number;
 }): LocalMicrocompactResult<T> {
   const config = input.config ?? {};
@@ -119,7 +117,7 @@ export function maybeLocalMicrocompactMessages<T extends LocalMicrocompactMessag
     };
   }
 
-  const protectedStartIndex = resolveProtectedStartIndex(messages, input.isTurnStart, config);
+  const protectedStartIndex = resolveProtectedStartIndex(messages, config);
   const resultCandidates = collectTruncatableToolResults(
     messages,
     config,
@@ -246,22 +244,17 @@ function resolveIdleThresholdMinutes(value: number | undefined): number | undefi
   return Math.floor(value);
 }
 
+/**
+ * 保护区是最近 N 条消息，与回合无关。回合的大小不可控（一个长任务回合可以有几百条消息），
+ * 按回合保护会让保护区自己就占到几十万 token。
+ */
 function resolveProtectedStartIndex<T extends LocalMicrocompactMessage>(
   messages: readonly T[],
-  isTurnStart: ((message: T, index: number) => boolean) | undefined,
   config: LocalMicrocompactPolicyConfig,
 ): number {
-  const protectedTurns = positiveInt(config.protectedTurns) ?? DEFAULT_MICROCOMPACT_PROTECTED_TURNS;
-  let seen = 0;
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (!message) continue;
-    const startsTurn = isTurnStart ? isTurnStart(message, index) : message.role === "user";
-    if (!startsTurn) continue;
-    seen += 1;
-    if (seen >= protectedTurns) return index;
-  }
-  return 0;
+  const protectedMessages =
+    positiveInt(config.protectedMessages) ?? DEFAULT_MICROCOMPACT_PROTECTED_MESSAGES;
+  return Math.max(0, messages.length - protectedMessages);
 }
 
 function collectTruncatableToolResults<T extends LocalMicrocompactMessage>(

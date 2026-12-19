@@ -57,7 +57,9 @@ export const contextCompressionConfigSchema = z
     compressThreshold: contextCompressionThresholdSchema.optional(),
     /** 第一级后仍超过则截掉最早的回合（第二级）。 */
     baselineThreshold: contextCompressionThresholdSchema.optional(),
-    /** 最近若干回合不裁不截。 */
+    /** 最近多少条消息不裁不截（保护区）。 */
+    protectedMessages: z.number().int().optional(),
+    /** 已废弃：保护区改为按消息数计（protectedMessages）。旧配置里可能还有，读到即忽略。 */
     protectedTurns: z.number().int().optional(),
     /** 单个工具输入字段/结果保留的字符上限。 */
     fieldCapChars: z.number().int().optional(),

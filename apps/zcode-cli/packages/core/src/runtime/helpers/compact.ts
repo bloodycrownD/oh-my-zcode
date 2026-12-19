@@ -37,10 +37,6 @@ export function maybeLocalMicrocompactRuntimeEntries(input: {
         : message.toolName;
     },
     // 回合边界只认真实的用户消息；系统提醒等附件也会投影成 user 角色，不能算作回合。
-    isTurnStart: (message, index) => {
-      const source = projection.sourceEntries[index];
-      return source !== undefined && !isRuntimeAttachmentEntry(source) && message.role === "user";
-    },
     nowMs: input.nowMs,
   });
 

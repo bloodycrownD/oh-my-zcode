@@ -22,7 +22,7 @@ test("缺省配置映射为默认表单", () => {
     { value: Number(draft.baselineThreshold.value), unit: draft.baselineThreshold.unit },
     CONTEXT_COMPRESSION_DEFAULTS.baselineThreshold,
   );
-  assert.equal(draft.protectedTurns, "5");
+  assert.equal(draft.protectedMessages, "20");
   assert.equal(draft.fieldCapChars, "1500");
   assert.equal(draft.idleMinutes, "60");
   assert.equal(draft.enabled, true);
@@ -66,8 +66,8 @@ test("非法输入不写回：越界、非整数、初始阈值不小于压缩�
     100_000,
   );
   assert.deepEqual(tooLowTokens, { invalidField: "baselineThreshold" });
-  const fraction = contextCompressionFromForm(form({ protectedTurns: "2.5" }), 100_000);
-  assert.deepEqual(fraction, { invalidField: "protectedTurns" });
+  const fraction = contextCompressionFromForm(form({ protectedMessages: "2.5" }), 100_000);
+  assert.deepEqual(fraction, { invalidField: "protectedMessages" });
   const inverted = contextCompressionFromForm(
     form({
       compressThreshold: { value: "20", unit: "percent" },

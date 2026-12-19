@@ -7,7 +7,7 @@ import type {
   TraceContext,
 } from "../deps.js";
 import type { MainTurnCacheHitAggregate, RunModelTextRequestOptions, RuntimeModelTextResult } from "../types.js";
-import { ESTIMATED_TOKEN_CHAR_DIVISOR } from "@zcode/shared";
+import { estimateTokens } from "../../context/utils.js";
 import { modelMessageContentBlockToText } from "@zcode/contracts";
 import type { AgentRuntimeInternal } from "../internal.js";
 import type { RegularTurnLoopState } from "./turn-loop-state.js";
@@ -103,15 +103,15 @@ function estimateModelMessagesTokens(
   messages: RunModelTextRequestOptions["messages"],
 ): number {
   return messages.reduce((total, message) => {
-    let estimatedCharacterCount = modelMessageContentToTokenEstimateText(message.content).length;
+    let estimated = estimateTokens(modelMessageContentToTokenEstimateText(message.content));
     // assistant toolCalls 独立保存于 content 之外，估算不能只读 content；
     // 大型工具入参会完整交给 provider，否则会严重低估本轮体积。
     for (const toolCall of message.toolCalls ?? []) {
-      estimatedCharacterCount += (
-        toolCall.name + stringifyToolCallInputForTokenEstimate(toolCall.input)
-      ).length;
+      estimated += estimateTokens(
+        toolCall.name + stringifyToolCallInputForTokenEstimate(toolCall.input),
+      );
     }
-    return total + Math.ceil(estimatedCharacterCount / ESTIMATED_TOKEN_CHAR_DIVISOR);
+    return total + estimated;
   }, 0);
 }
 

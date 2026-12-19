@@ -211,7 +211,7 @@ function projectNextRequestTokens(
   return dropOldestTurnsForRequest({
     entries,
     baselineTokens: compression.baselineTokens,
-    protectedTurns: compression.policy.protectedTurns,
+    protectedMessages: compression.policy.protectedMessages,
     useMidConversationSystem:
       runtime.config.midConversationSystem?.mode === "force" ||
       model.properties.supportsMidConversationSystem,

@@ -52,7 +52,7 @@ export async function microcompactIfNeeded(
     enabled: true,
     thresholdTokens: compression.compressTokens,
     idleThresholdMinutes: compression.policy.idleMinutes,
-    protectedTurns: compression.policy.protectedTurns,
+    protectedMessages: compression.policy.protectedMessages,
     fieldCapChars: compression.policy.fieldCapChars,
     force: context.force === true,
     forcedTrigger: context.forcedTrigger,

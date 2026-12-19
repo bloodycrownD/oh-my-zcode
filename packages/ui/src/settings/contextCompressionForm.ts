@@ -11,7 +11,7 @@ export interface ContextCompressionForm {
   enabled: boolean;
   compressThreshold: ContextCompressionThresholdForm;
   baselineThreshold: ContextCompressionThresholdForm;
-  protectedTurns: string;
+  protectedMessages: string;
   fieldCapChars: string;
   idleMinutes: string;
 }
@@ -19,7 +19,7 @@ export interface ContextCompressionForm {
 export const CONTEXT_COMPRESSION_DEFAULTS = {
   compressThreshold: { value: 65, unit: "percent" as ContextCompressionUnit },
   baselineThreshold: { value: 30, unit: "percent" as ContextCompressionUnit },
-  protectedTurns: 5,
+  protectedMessages: 20,
   fieldCapChars: 1500,
   idleMinutes: 60,
 } as const;
@@ -27,7 +27,7 @@ export const CONTEXT_COMPRESSION_DEFAULTS = {
 export const CONTEXT_COMPRESSION_RANGES = {
   percent: { min: 5, max: 95 },
   tokens: { min: 10_000, max: 10_000_000 },
-  protectedTurns: { min: 1, max: 20 },
+  protectedMessages: { min: 1, max: 200 },
   fieldCapChars: { min: 200, max: 20_000 },
   idleMinutes: { min: 0, max: 1440 },
 } as const;
@@ -68,7 +68,9 @@ export function contextCompressionToForm(
       config?.baselineThreshold,
       CONTEXT_COMPRESSION_DEFAULTS.baselineThreshold,
     ),
-    protectedTurns: String(config?.protectedTurns ?? CONTEXT_COMPRESSION_DEFAULTS.protectedTurns),
+    protectedMessages: String(
+      config?.protectedMessages ?? CONTEXT_COMPRESSION_DEFAULTS.protectedMessages,
+    ),
     fieldCapChars: String(config?.fieldCapChars ?? CONTEXT_COMPRESSION_DEFAULTS.fieldCapChars),
     idleMinutes: String(config?.idleMinutes ?? CONTEXT_COMPRESSION_DEFAULTS.idleMinutes),
   };
@@ -77,7 +79,7 @@ export function contextCompressionToForm(
 export type ContextCompressionField =
   | "compressThreshold"
   | "baselineThreshold"
-  | "protectedTurns"
+  | "protectedMessages"
   | "fieldCapChars"
   | "idleMinutes";
 
@@ -94,7 +96,7 @@ export function validateContextCompressionForm(
     }
   }
   const intFields: Array<[ContextCompressionField, string, { min: number; max: number }]> = [
-    ["protectedTurns", form.protectedTurns, CONTEXT_COMPRESSION_RANGES.protectedTurns],
+    ["protectedMessages", form.protectedMessages, CONTEXT_COMPRESSION_RANGES.protectedMessages],
     ["fieldCapChars", form.fieldCapChars, CONTEXT_COMPRESSION_RANGES.fieldCapChars],
     ["idleMinutes", form.idleMinutes, CONTEXT_COMPRESSION_RANGES.idleMinutes],
   ];
@@ -134,7 +136,7 @@ export function contextCompressionFromForm(
         value: Number(form.baselineThreshold.value),
         unit: form.baselineThreshold.unit,
       },
-      protectedTurns: Number(form.protectedTurns),
+      protectedMessages: Number(form.protectedMessages),
       fieldCapChars: Number(form.fieldCapChars),
       idleMinutes: Number(form.idleMinutes),
     },

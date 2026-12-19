@@ -84,7 +84,7 @@ export async function runProgrammaticCompaction(
       force: true,
       forcedTrigger: options.forcedTrigger,
       fieldCapChars: compression.policy.fieldCapChars,
-      protectedTurns: compression.policy.protectedTurns,
+      protectedMessages: compression.policy.protectedMessages,
       resultTruncateNotice: hasHistoryTool
         ? undefined
         : DEFAULT_MICROCOMPACT_RESULT_TRUNCATE_NOTICE_WITHOUT_HISTORY,

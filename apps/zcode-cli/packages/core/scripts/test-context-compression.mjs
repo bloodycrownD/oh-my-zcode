@@ -86,7 +86,7 @@ test("T-C1 低于压缩阈值时不触发，内容原样返回", () => {
 
 test("T-C2 超过压缩阈值：保护区之外的工具结果与输入被截断到上限，id/名称/报错标记不变", () => {
   const result = maybeLocalMicrocompactMessages({
-    config: { ...PRESSURE, protectedTurns: 1 },
+    config: { ...PRESSURE, protectedMessages: 3 },
     messages: fiveTurnHistory(),
   });
   assert.equal(result.decision.reason, "applied");
@@ -113,7 +113,7 @@ test("T-C2 超过压缩阈值：保护区之外的工具结果与输入被截断
 test("T-C3 保护区内的工具调用与结果完全不动", () => {
   const history = fiveTurnHistory();
   const result = maybeLocalMicrocompactMessages({
-    config: { ...PRESSURE, protectedTurns: 3 },
+    config: { ...PRESSURE, protectedMessages: 9 },
     messages: history,
   });
   const t3 = result.messages.findIndex((message) => message.toolCallId === "t3");
@@ -146,7 +146,7 @@ test("工具调用输入里的嵌套字符串也会被截断，非字符串字�
 test("闲置满时长时触发；闲置时长为 0 时关闭", () => {
   const now = Date.parse("2026-12-19T12:00:00Z");
   const idle = maybeLocalMicrocompactMessages({
-    config: { enabled: true, idleThresholdMinutes: 60, fieldCapChars: CAP, minTokenSavings: 1 },
+    config: { enabled: true, idleThresholdMinutes: 60, fieldCapChars: CAP, minTokenSavings: 1, protectedMessages: 9 },
     lastAssistantCompletedAtMs: now - 61 * 60_000,
     messages: fiveTurnHistory(),
     nowMs: now,
@@ -155,7 +155,7 @@ test("闲置满时长时触发；闲置时长为 0 时关闭", () => {
   assert.equal(idle.decision.reason, "applied");
 
   const off = maybeLocalMicrocompactMessages({
-    config: { enabled: true, idleThresholdMinutes: 0, fieldCapChars: CAP, minTokenSavings: 1 },
+    config: { enabled: true, idleThresholdMinutes: 0, fieldCapChars: CAP, minTokenSavings: 1, protectedMessages: 9 },
     lastAssistantCompletedAtMs: now - 600 * 60_000,
     messages: fiveTurnHistory(),
     nowMs: now,
@@ -165,13 +165,13 @@ test("闲置满时长时触发；闲置时长为 0 时关闭", () => {
 
 test("手动触发不看阈值；第一级对已截断内容幂等", () => {
   const first = maybeLocalMicrocompactMessages({
-    config: { enabled: true, force: true, fieldCapChars: CAP, minTokenSavings: 1 },
+    config: { enabled: true, force: true, fieldCapChars: CAP, minTokenSavings: 1, protectedMessages: 9 },
     messages: fiveTurnHistory(),
   });
   assert.equal(first.decision.trigger, MicrocompactTrigger.Manual);
   assert.equal(first.decision.reason, "applied");
   const again = maybeLocalMicrocompactMessages({
-    config: { enabled: true, force: true, fieldCapChars: CAP, minTokenSavings: 1 },
+    config: { enabled: true, force: true, fieldCapChars: CAP, minTokenSavings: 1, protectedMessages: 9 },
     messages: first.messages,
   });
   assert.equal(again.decision.reason, "nothing_to_truncate");
@@ -184,7 +184,7 @@ test("媒体结果与报错结果默认不动", () => {
     { type: "image", source: { base64: "abc" } },
   ];
   const result = maybeLocalMicrocompactMessages({
-    config: { enabled: true, force: true, fieldCapChars: CAP, minTokenSavings: 1 },
+    config: { enabled: true, force: true, fieldCapChars: CAP, minTokenSavings: 1, protectedMessages: 9 },
     messages: [
       user("看图"),
       { role: "assistant", content: "", toolCalls: [{ id: "img", name: "Read", input: {} }] },
@@ -204,6 +204,7 @@ test("没有 History 时占位不提 History", () => {
     config: {
       enabled: true,
       force: true,
+      protectedMessages: 9,
       fieldCapChars: CAP,
       minTokenSavings: 1,
       resultTruncateNotice: "\n[已截断：原长 {length} 字符]",
@@ -216,7 +217,7 @@ test("没有 History 时占位不提 History", () => {
 
 test("节省不足最小值时不采用截断，内容回到原样", () => {
   const result = maybeLocalMicrocompactMessages({
-    config: { enabled: true, force: true, fieldCapChars: 4_900, minTokenSavings: 1_000 },
+    config: { enabled: true, force: true, fieldCapChars: 4_900, minTokenSavings: 1_000, protectedMessages: 9 },
     messages: fiveTurnHistory(),
   });
   assert.equal(result.decision.reason, "below_min_savings");
@@ -240,7 +241,7 @@ test("T-C8 运行时条目级：输入条目不被修改，附件元数据保留
       force: true,
       fieldCapChars: CAP,
       minTokenSavings: 1,
-      protectedTurns: 1,
+      protectedMessages: 3,
     },
     entries,
   });
@@ -274,7 +275,12 @@ function runtimeTurns(count) {
 test("T-C4/T-C9 超过初始阈值：从最早的回合整回合移除，直到不超；调用与结果同进同退", () => {
   const entries = runtimeTurns(8);
   const snapshot = JSON.stringify(entries);
-  const full = dropOldestTurnsForRequest({ entries, baselineTokens: 1, protectedTurns: 3 });
+  const full = dropOldestTurnsForRequest({
+    entries,
+    baselineTokens: 1,
+    protectedMessages: 9,
+    dropAllRemovable: true,
+  });
   assert.equal(full.droppedTurnCount, 5, "8 个回合里保护区外 5 个全部移除");
   assert.equal(full.entries.length, 1 + 3 * 3, "前缀 + 3 个回合");
   const ids = full.entries.flatMap(
@@ -295,7 +301,7 @@ test("T-C4/T-C9 超过初始阈值：从最早的回合整回合移除，直到�
   const partial = dropOldestTurnsForRequest({
     entries,
     baselineTokens: baseline,
-    protectedTurns: 3,
+    protectedMessages: 9,
   });
   assert.equal(partial.droppedTurnCount, 3);
   assert.ok(partial.postTokenCount <= baseline);
@@ -304,16 +310,16 @@ test("T-C4/T-C9 超过初始阈值：从最早的回合整回合移除，直到�
 
 test("T-C5 回合数不足保护区时不移除；低于初始阈值时不移除", () => {
   const few = runtimeTurns(2);
-  assert.equal(
-    dropOldestTurnsForRequest({ entries: few, baselineTokens: 1, protectedTurns: 3 })
-      .droppedTurnCount,
-    0,
+  // 保护区加上前缀就超过初始阈值：没有可砍的回合，直接报错（和固定开销超限同样处理）。
+  assert.throws(
+    () => dropOldestTurnsForRequest({ entries: few, baselineTokens: 1, protectedMessages: 9 }),
+    /初始阈值过小 或 保护区过大/,
   );
   assert.equal(
     dropOldestTurnsForRequest({
       entries: few,
       baselineTokens: 1,
-      protectedTurns: 3,
+      protectedMessages: 9,
       dropAllRemovable: true,
     }).droppedTurnCount,
     0,
@@ -322,7 +328,7 @@ test("T-C5 回合数不足保护区时不移除；低于初始阈值时不移除
     dropOldestTurnsForRequest({
       entries: runtimeTurns(8),
       baselineTokens: 1_000_000,
-      protectedTurns: 3,
+      protectedMessages: 9,
     }).droppedTurnCount,
     0,
   );
@@ -330,7 +336,7 @@ test("T-C5 回合数不足保护区时不移除；低于初始阈值时不移除
     dropOldestTurnsForRequest({
       entries: runtimeTurns(4),
       baselineTokens: 1_000_000,
-      protectedTurns: 3,
+      protectedMessages: 9,
       dropAllRemovable: true,
     }).droppedTurnCount,
     1,
@@ -388,7 +394,7 @@ test("T-C10 默认策略按窗口换算；窗口未知按 200,000", () => {
   const known = resolveContextCompression(undefined, 100_000);
   assert.equal(known.compressTokens, 65_000);
   assert.equal(known.baselineTokens, 30_000);
-  assert.equal(known.policy.protectedTurns, 5);
+  assert.equal(known.policy.protectedMessages, 20);
   assert.equal(known.policy.fieldCapChars, 1500);
   assert.equal(known.policy.idleMinutes, 60);
   assert.equal(known.policy.enabled, true);
@@ -417,7 +423,7 @@ test("T-C10 越界或残缺的值回落默认并给出原因", () => {
     {
       compressThreshold: { value: 99, unit: "percent" },
       baselineThreshold: { value: 30 },
-      protectedTurns: 0,
+      protectedMessages: 0,
       fieldCapChars: 10,
       idleMinutes: 5_000,
     },
@@ -438,7 +444,7 @@ test("T-C10 换算后初始阈值不小于压缩阈值时两个阈值一起回�
   assert.equal(result.compressTokens, 65_000);
   assert.equal(result.baselineTokens, 30_000);
   assert.equal(result.issues.length, 1);
-  assert.equal(result.policy.protectedTurns, 5, "其余字段不受影响");
+  assert.equal(result.policy.protectedMessages, 20, "其余字段不受影响");
 });
 
 test("闲置分钟数设为 0 被保留；enabled=false 关闭整体", () => {
@@ -468,7 +474,7 @@ function fakeState(contextWindow) {
 }
 
 test("T-C17 提示过长恢复升级时请求侧截掉最早回合，运行历史条数不变", () => {
-  const runtime = fakeRuntime({ protectedTurns: 2 });
+  const runtime = fakeRuntime({ protectedMessages: 6 });
   const state = fakeState(20_000);
   state.turnRequestState.dropAllRemovableTurns = true;
   const entries = runtimeTurns(6);
@@ -511,7 +517,7 @@ test("T-C15 系统提示词加工具定义超过初始阈值时报错，不生�
 });
 
 test("没有 History 的运行时（工作流 actor）使用不含 History 的提示", () => {
-  const runtime = fakeRuntime({ protectedTurns: 1 }, false);
+  const runtime = fakeRuntime({ protectedMessages: 3 }, false);
   const state = fakeState(20_000);
   state.turnRequestState.dropAllRemovableTurns = true;
   const { entries: request } = applyRequestSideContextCompression(
@@ -572,7 +578,7 @@ function compactionRuntime(config, entries, withHistory = true) {
 }
 
 test("T-C14 手动触发：不看阈值执行第一级并写回运行历史；没有可截断内容时报告无需压缩", async () => {
-  const runtime = compactionRuntime({ protectedTurns: 1, fieldCapChars: CAP }, [
+  const runtime = compactionRuntime({ protectedMessages: 3, fieldCapChars: CAP }, [
     createRuntimeUserEntry("第一回合", realUserRuntimeMetadata()),
     createRuntimeAssistantEntry("", [{ id: "t1", name: "Read", input: {} }]),
     createRuntimeToolResultEntry("t1", "Read", BIG, false),
@@ -613,7 +619,7 @@ test("T-C16 提示过长恢复：第一次只强制第一级，第二次把保�
   assert.equal(resolveReactiveProgrammaticAttempt(3), null);
   assert.equal(resolveReactiveProgrammaticAttempt(0), null);
 
-  const runtime = fakeRuntime({ protectedTurns: 1 });
+  const runtime = fakeRuntime({ protectedMessages: 3 });
   const state = fakeState(20_000);
   state.turnRequestState = {
     entries: runtimeTurns(5),
@@ -632,7 +638,7 @@ test("T-C16 提示过长恢复：第一次只强制第一级，第二次把保�
 
 test("手动触发：占用超初始阈值时第二级立即写回运行历史（无会话存储时不落边界）", async () => {
   const entries = runtimeTurns(9);
-  const runtime = compactionRuntime({ protectedTurns: 2 }, entries);
+  const runtime = compactionRuntime({ protectedMessages: 6 }, entries);
   const result = await runProgrammaticCompaction(runtime, {
     events: runtime.events,
     forcedTrigger: "manual",
@@ -655,7 +661,7 @@ test("手动触发：占用超初始阈值时第二级立即写回运行历史�
 });
 
 test("初始阈值是压缩停下的位置，不是每个请求的上限：没有升级标志时请求侧不截回合", () => {
-  const runtime = fakeRuntime({ protectedTurns: 2 });
+  const runtime = fakeRuntime({ protectedMessages: 6 });
   const entries = runtimeTurns(6);
   const { entries: request, outcome } = applyRequestSideContextCompression(
     runtime,
@@ -673,7 +679,7 @@ test("初始阈值是压缩停下的位置，不是每个请求的上限：没�
 });
 
 test("自动路径：占用未触发压缩时不做第二级，哪怕占用超过初始阈值", async () => {
-  const runtime = compactionRuntime({ protectedTurns: 2 }, runtimeTurns(9));
+  const runtime = compactionRuntime({ protectedMessages: 6 }, runtimeTurns(9));
   runtime.lastAssistantCompletedAtMs = Date.now();
   const events = [];
   const context = {
@@ -701,7 +707,7 @@ test("自动路径：占用未触发压缩时不做第二级，哪怕占用超�
 });
 
 test("自动路径：占用触发压缩后继续截到初始阈值并写回（无会话存储时不落边界）", async () => {
-  const runtime = compactionRuntime({ protectedTurns: 2 }, runtimeTurns(9));
+  const runtime = compactionRuntime({ protectedMessages: 6 }, runtimeTurns(9));
   runtime.lastAssistantCompletedAtMs = Date.now();
   const events = [];
   const context = {
@@ -756,7 +762,7 @@ test("有会话存储时按持久化消息选保留段、落边界，并按冷�
   const entries = [];
   for (let turn = 0; turn < 12; turn += 1) {
     const question = `第 ${turn} 回合`;
-    const answer = "答".repeat(6_000);
+    const answer = "答".repeat(1_500);
     persisted.push(mk(turn * 2, "user", question), mk(turn * 2 + 1, "assistant", answer));
     entries.push(
       createRuntimeUserEntry(question, realUserRuntimeMetadata()),
@@ -766,7 +772,7 @@ test("有会话存储时按持久化消息选保留段、落边界，并按冷�
       createRuntimeToolResultEntry(`t_${turn}`, "Bash", answer, false),
     );
   }
-  const runtime = compactionRuntime({ protectedTurns: 2 }, []);
+  const runtime = compactionRuntime({ protectedMessages: 6 }, []);
   const { MessageHistoryImpl } = await import("../src/agent/message-history.js");
   const impl = new MessageHistoryImpl();
   impl.addEntries(entries);
@@ -821,4 +827,76 @@ test("有会话存储时按持久化消息选保留段、落边界，并按冷�
   const boundary = events.find((event) => event.type === "compact_boundary").payload;
   assert.ok(boundary.summarizedMessageCount > 0, "边界记录了被截掉的消息数");
   assert.ok(boundary.preservedSegment, "边界带保留段，冷恢复据此重建");
+});
+
+// ┈┈ 保护区按消息数计（2026-12-19 真机修正） ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+/** 一个长任务回合：一条真实用户消息之后跟几百次工具往返，中间没有别的用户消息。 */
+function singleAgenticTurn(toolCalls) {
+  const messages = [user("开始干活")];
+  for (let index = 1; index <= toolCalls; index += 1) {
+    messages.push(...toolTurn(`t${index}`, BIG));
+  }
+  return messages;
+}
+
+test("长任务回合：保护区是最近 N 条消息，回合里更早的工具结果照常截断", () => {
+  const history = singleAgenticTurn(60);
+  const result = maybeLocalMicrocompactMessages({
+    config: { ...PRESSURE, protectedMessages: 20 },
+    messages: history,
+  });
+  assert.equal(result.decision.reason, "applied");
+  const contentOf = (id) => result.messages.find((message) => message.toolCallId === id).content;
+  // 最后 20 条消息 = 用户消息 + 最近 19 条工具消息，覆盖 t51..t60 的结果；t50 及更早被截断。
+  assert.equal(contentOf("t60"), BIG);
+  assert.equal(contentOf("t51"), BIG);
+  assert.ok(contentOf("t50").length < BIG.length, "保护区之外的工具结果应被截断");
+  assert.ok(contentOf("t1").length < BIG.length);
+  assert.equal(result.messages.length, history.length, "消息条数不变");
+});
+
+test("第二级：保护区落在哪个回合里，那个回合整体保留，不会砍出半个回合", () => {
+  // 前缀 + 4 个回合（每回合 3 条）。保护区 5 条：起点落在第 3 个回合中间。
+  const entries = runtimeTurns(4);
+  const result = dropOldestTurnsForRequest({
+    entries,
+    baselineTokens: 1,
+    protectedMessages: 5,
+    dropAllRemovable: true,
+  });
+  // 保护区起点是第 9 条（下标 8），落在第 3 个回合（下标 7-9）中间：第 3 个回合整体保留。
+  assert.equal(result.droppedTurnCount, 2, "前两个回合完整移除");
+  assert.equal(result.entries.length, 1 + 6, "前缀 + 完整的第 3、4 个回合");
+  const ids = result.entries.flatMap((entry) => entry.message?.toolCalls?.map((c) => c.id) ?? []);
+  assert.deepEqual(ids, ["c3", "c4"]);
+});
+
+test("第二级：砍到保护区边缘仍超过初始阈值时直接报错，提示过长恢复的最后手段不报错", () => {
+  const entries = runtimeTurns(8);
+  assert.throws(
+    () => dropOldestTurnsForRequest({ entries, baselineTokens: 1, protectedMessages: 9 }),
+    (error) => {
+      assert.equal(error.message, "初始阈值过小 或 保护区过大");
+      assert.equal(error.context.providerCode, "context_compression_protected_zone_exceeded");
+      assert.equal(error.context.protectedMessages, 9);
+      return true;
+    },
+  );
+  // dropAllRemovable 是提示过长恢复的最后手段：截到保护区边缘就发出去，由服务商判定。
+  const escalated = dropOldestTurnsForRequest({
+    entries,
+    baselineTokens: 1,
+    protectedMessages: 9,
+    dropAllRemovable: true,
+  });
+  assert.equal(escalated.droppedTurnCount, 5);
+});
+
+test("token 估算对中文按两个字符一个 token 计，不再低估近一半", async () => {
+  const { estimateMessageTokens } = await import("../src/compact/manual.js");
+  const ascii = estimateMessageTokens([{ role: "user", content: "a".repeat(100) }]);
+  const chinese = estimateMessageTokens([{ role: "user", content: "答".repeat(100) }]);
+  // 同样 100 个字符，中文至少比英文多算 25 个 token（每 2 字符 1 个，而不是每 4 字符 1 个）。
+  assert.ok(chinese >= ascii + 25, `中文 ${chinese} 英文 ${ascii}`);
 });

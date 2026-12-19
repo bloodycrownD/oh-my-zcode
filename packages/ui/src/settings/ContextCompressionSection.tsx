@@ -129,7 +129,7 @@ export function ContextCompressionSection({
   };
 
   const intRow = (
-    field: "protectedTurns" | "fieldCapChars" | "idleMinutes",
+    field: "protectedMessages" | "fieldCapChars" | "idleMinutes",
     labelId: string,
     descriptionId: string,
   ) => {
@@ -186,9 +186,9 @@ export function ContextCompressionSection({
           "settings.contextCompression.baselineThresholdDescription",
         )}
         {intRow(
-          "protectedTurns",
-          "settings.contextCompression.protectedTurns",
-          "settings.contextCompression.protectedTurnsDescription",
+          "protectedMessages",
+          "settings.contextCompression.protectedMessages",
+          "settings.contextCompression.protectedMessagesDescription",
         )}
         {intRow(
           "fieldCapChars",

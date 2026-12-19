@@ -9,7 +9,7 @@ import {
   insertTruncatedNotice,
 } from "../../compact/drop-oldest-turns.js";
 import { resolveContextCompression } from "../../compact/context-compression-policy.js";
-import { ESTIMATED_TOKEN_CHAR_DIVISOR } from "@zcode/shared";
+import { estimateTokens } from "../../context/utils.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import type { RegularTurnLoopState } from "./turn-loop-state.js";
 
@@ -80,7 +80,7 @@ export function applyRequestSideContextCompression(
   const escalate = state.turnRequestState.dropAllRemovableTurns === true;
   const drop = dropOldestTurnsForRequest({
     entries: requestEntries,
-    protectedTurns: compression.policy.protectedTurns,
+    protectedMessages: compression.policy.protectedMessages,
     useMidConversationSystem,
     dropAllRemovable: escalate,
     // 不升级时把阈值放到无穷大，等于不截。
@@ -123,17 +123,19 @@ export function applyRequestSideContextCompression(
 }
 
 export function estimateToolDefinitionTokens(tools: readonly ModelToolContract[]): number {
-  let characters = 0;
+  let tokens = 0;
   for (const tool of tools) {
     try {
-      characters += JSON.stringify({
-        description: tool.description,
-        name: tool.name,
-        inputSchema: tool.inputSchema,
-      }).length;
+      tokens += estimateTokens(
+        JSON.stringify({
+          description: tool.description,
+          name: tool.name,
+          inputSchema: tool.inputSchema,
+        }),
+      );
     } catch {
-      characters += tool.name.length + (tool.description ?? "").length;
+      tokens += estimateTokens(tool.name + (tool.description ?? ""));
     }
   }
-  return Math.ceil(characters / ESTIMATED_TOKEN_CHAR_DIVISOR);
+  return tokens;
 }
