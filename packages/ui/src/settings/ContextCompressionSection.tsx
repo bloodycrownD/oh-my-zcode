@@ -77,14 +77,17 @@ export function ContextCompressionSection({
     const range = CONTEXT_COMPRESSION_RANGES[threshold.unit];
     return (
       <SettingsRow
+        controlLayout="wide"
         label={t(labelId)}
-        description={`${t(descriptionId)} ${equivalent(threshold)}`}
-        detail={
-          invalidField === field ? (
-            <div className="mt-1 text-ui-sm text-danger">
-              {t("settings.contextCompression.invalid")}
-            </div>
-          ) : undefined
+        description={
+          <>
+            <span>{`${t(descriptionId)} ${equivalent(threshold)}`}</span>
+            {invalidField === field ? (
+              <div className="mt-1 text-ui-sm text-danger">
+                {t("settings.contextCompression.invalid")}
+              </div>
+            ) : null}
+          </>
         }
         control={
           <div className="flex items-center gap-2">
@@ -129,7 +132,7 @@ export function ContextCompressionSection({
   };
 
   const intRow = (
-    field: "protectedMessages" | "fieldCapChars" | "idleMinutes",
+    field: "protectedMessages" | "fieldCapChars" | "idleMinutes" | "agentSummaryAggregateTokens",
     labelId: string,
     descriptionId: string,
   ) => {
@@ -199,6 +202,24 @@ export function ContextCompressionSection({
           "idleMinutes",
           "settings.contextCompression.idleMinutes",
           "settings.contextCompression.idleMinutesDescription",
+        )}
+        <SettingsRow
+          label={t("settings.contextCompression.agentSummaryEnabled")}
+          description={t("settings.contextCompression.agentSummaryEnabledDescription")}
+          control={
+            <Switch
+              checked={draft.agentSummaryEnabled}
+              disabled={saving || !settings}
+              onCheckedChange={(agentSummaryEnabled) =>
+                void save({ ...draft, agentSummaryEnabled })
+              }
+            />
+          }
+        />
+        {intRow(
+          "agentSummaryAggregateTokens",
+          "settings.contextCompression.agentSummaryAggregateTokens",
+          "settings.contextCompression.agentSummaryAggregateTokensDescription",
         )}
       </SettingsGroupCard>
       <p className="px-4 text-ui-sm leading-6 text-foreground-subtle">

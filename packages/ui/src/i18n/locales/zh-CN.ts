@@ -3292,29 +3292,35 @@ const zhCN: Record<string, string> = {
   "settings.contextCompression.title": "上下文压缩",
   "settings.contextCompression.enabled": "启用上下文压缩",
   "settings.contextCompression.enabledDescription":
-    "占用过高时自动截短较早的工具输入与输出，必要时截掉最早的回合。全程不调用模型做摘要；被截短的内容可用 History 工具找回。",
+    "占用过高时自动压缩较早的上下文：截短工具输入与输出、截断旧消息，开启 AGENT 总结时还会用模型写摘要；被截短的内容可用 History 工具找回。",
   "settings.contextCompression.compressThreshold": "压缩阈值",
   "settings.contextCompression.compressThresholdDescription":
-    "超过后截短保护区之外的工具输入与输出。",
+    "超过后开始压缩较早的上下文（截短工具内容、移除旧工具记录、截断旧消息；开启 AGENT 总结时还会写摘要）。",
   "settings.contextCompression.baselineThreshold": "初始阈值",
   "settings.contextCompression.baselineThresholdDescription":
-    "压缩后仍超过则截掉最早的回合；系统提示词加工具定义超过它时，发消息会报错。",
+    "每一级压缩后仍超过它才继续下一级；砍到保护区边缘仍超过会照常发送、接受略超。系统提示词加工具定义超过它时，发消息会报错。",
   "settings.contextCompression.protectedMessages": "保护区消息数",
   "settings.contextCompression.protectedMessagesDescription":
-    "最近这么多条消息不裁不截；截断最早的对话只能截到它为止，砍到这里仍超过初始阈值会直接报错。",
+    "最近这么多条消息不裁不截；截断最早的对话只能截到它为止。",
   "settings.contextCompression.fieldCapChars": "单字段字符上限",
   "settings.contextCompression.fieldCapCharsDescription":
     "工具输入字段与工具结果超过该长度时截短。",
   "settings.contextCompression.idleMinutes": "闲置触发分钟数",
   "settings.contextCompression.idleMinutesDescription":
     "会话闲置满该时长后截短工具内容；0 为关闭。",
+  "settings.contextCompression.agentSummaryEnabled": "启用 AGENT 总结",
+  "settings.contextCompression.agentSummaryEnabledDescription":
+    "压缩前用当前模型对较早对话分批写摘要（会发起无工具模型请求，默认关闭）。",
+  "settings.contextCompression.agentSummaryAggregateTokens": "总结单批 token 数",
+  "settings.contextCompression.agentSummaryAggregateTokensDescription":
+    "每批聚合的可见文本 token 数（1,000–100,000，默认 50,000；按最近一次 usage 校准比例估算）；每批一次模型请求，达到初始阈值即停止。",
   "settings.contextCompression.unit.percent": "窗口百分比",
   "settings.contextCompression.unit.tokens": "固定 token",
   "settings.contextCompression.equivalentTokens": "按 200,000 窗口约等于 {tokens} 个 token。",
   "settings.contextCompression.appliesToNewSessions":
     "修改后对之后新建的会话生效，运行中的会话不变。",
   "settings.contextCompression.invalid":
-    "取值无效：百分比 5–95，token 数 10,000–10,000,000，且初始阈值必须小于压缩阈值。",
+    "取值无效：百分比 5–95，token 数 10,000–10,000,000，总结批 token 1,000–100,000，且初始阈值必须小于压缩阈值。",
   "settings.contextCompression.saveError": "保存上下文压缩设置失败",
   "settings.subagents.description": "管理 ZCode Agent 运行时消费的用户级子智能体 Markdown 文件。",
   "settings.subagents.workspaceScopeUnsupported": "暂不支持工作区级创建或编辑",

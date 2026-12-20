@@ -4,6 +4,7 @@ import type { RuntimeMessageEntry } from "../../agent/message-history.js";
 import {
   buildContextCompressionNoticeEntries,
   dropOldestTurnsForRequest,
+  estimateEntryTokenCounts,
   estimateEntryTokenCountsWithUsage,
   insertTruncatedNotice,
 } from "../../compact/drop-oldest-turns.js";
@@ -12,6 +13,7 @@ import {
   calibrateLocalTokens,
   estimateToolDefinitionTokens,
   scaleLocalTokens,
+  type TokenEstimateCalibration,
 } from "../../compact/usage-token-calibration.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import type { RegularTurnLoopState } from "./turn-loop-state.js";
@@ -149,6 +151,49 @@ export function applyRequestSideContextCompression(
     });
   }
   return { entries, outcome };
+}
+
+/** 步骤 4 调模型前调用：固定开销（系统提示词 + 全部工具定义）超过初始阈值时直接报错。 */
+export function assertContextCompressionOverheadWithinBaseline(input: {
+  entries: readonly RuntimeMessageEntry[];
+  tools: readonly ModelToolContract[];
+  useMidConversationSystem?: boolean;
+  tokenCalibration?: TokenEstimateCalibration;
+  baselineTokens: number;
+}): { systemPromptTokens: number; toolDefinitionTokens: number; overheadTokens: number } {
+  const entryTokens = estimateEntryTokenCounts(input.entries, input.useMidConversationSystem);
+  const systemPromptLocalTokens = input.entries.reduce(
+    (total, entry, index) =>
+      "message" in entry && entry.message.role === "system"
+        ? total + (entryTokens[index] ?? 0)
+        : total,
+    0,
+  );
+  const systemPromptTokens = scaleLocalTokens(systemPromptLocalTokens, input.tokenCalibration);
+  const toolDefinitionTokens = scaleLocalTokens(
+    estimateToolDefinitionTokens(input.tools),
+    input.tokenCalibration,
+  );
+  const overheadTokens = systemPromptTokens + toolDefinitionTokens;
+  if (overheadTokens > input.baselineTokens) {
+    throw createCoreError(
+      CoreErrorType.ModelError,
+      `${CONTEXT_COMPRESSION_OVERHEAD_ERROR_MESSAGE}：系统提示词约 ${systemPromptTokens} tokens、工具定义约 ${toolDefinitionTokens} tokens，合计 ${overheadTokens} tokens，初始阈值 ${input.baselineTokens} tokens；请调大初始阈值或减少 MCP 工具`,
+      {
+        context: {
+          providerCode: "context_compression_overhead_exceeded",
+          reason: "context_compression_overhead_exceeded",
+          source: "compaction",
+          overheadEstimate: overheadTokens,
+          baselineEstimate: input.baselineTokens,
+          systemPromptEstimate: systemPromptTokens,
+          toolDefinitionEstimate: toolDefinitionTokens,
+        },
+        recoverable: false,
+      },
+    );
+  }
+  return { systemPromptTokens, toolDefinitionTokens, overheadTokens };
 }
 
 export { estimateToolDefinitionTokens };

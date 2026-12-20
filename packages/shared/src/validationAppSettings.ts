@@ -65,6 +65,10 @@ export const contextCompressionConfigSchema = z
     fieldCapChars: z.number().int().optional(),
     /** 闲置多少分钟后触发第一级；0 为关闭。 */
     idleMinutes: z.number().int().optional(),
+    /** 是否开启步骤 4 的 AGENT 总结（默认关闭）。 */
+    agentSummaryEnabled: z.boolean().optional(),
+    /** AGENT 总结按多少可见文本 token 聚合一批（默认 50000）。 */
+    agentSummaryAggregateTokens: z.number().int().optional(),
   })
   .strict();
 export type ContextCompressionConfig = z.infer<typeof contextCompressionConfigSchema>;

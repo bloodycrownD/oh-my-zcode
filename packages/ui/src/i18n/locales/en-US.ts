@@ -3511,29 +3511,35 @@ const enUS: Record<string, string> = {
   "settings.contextCompression.title": "Context compression",
   "settings.contextCompression.enabled": "Enable context compression",
   "settings.contextCompression.enabledDescription":
-    "When usage runs high, older tool inputs and outputs are trimmed, and the earliest turns are dropped if still needed. No model summaries; trimmed content stays available through the History tool.",
+    "When usage runs high, older context is compressed: tool inputs and outputs are trimmed, old messages are truncated, and an agent summary is written when enabled; trimmed content stays available through the History tool.",
   "settings.contextCompression.compressThreshold": "Compress threshold",
   "settings.contextCompression.compressThresholdDescription":
-    "Above this, tool inputs and outputs outside the protected turns are trimmed.",
+    "Above this, older context starts compressing (trim tool content, remove old tool records, truncate old messages, and summarize when agent summary is enabled).",
   "settings.contextCompression.baselineThreshold": "Baseline threshold",
   "settings.contextCompression.baselineThresholdDescription":
-    "If still above after trimming, the earliest turns are dropped; if the system prompt plus tool definitions exceed it, sending a message fails.",
+    "If still above after each compression step, the next step runs; reaching the protected boundary still above is sent as-is with slight overage. If the system prompt plus tool definitions exceed it, sending a message fails.",
   "settings.contextCompression.protectedMessages": "Protected messages",
   "settings.contextCompression.protectedMessagesDescription":
-    "The most recent messages are never trimmed or dropped; dropping the earliest turns stops here, and going past this point above the baseline threshold fails the turn.",
+    "The most recent messages are never trimmed or dropped; dropping the earliest turns stops here.",
   "settings.contextCompression.fieldCapChars": "Per-field character cap",
   "settings.contextCompression.fieldCapCharsDescription":
     "Tool input fields and results longer than this are trimmed.",
   "settings.contextCompression.idleMinutes": "Idle trigger (minutes)",
   "settings.contextCompression.idleMinutesDescription":
     "Trim tool content after the session has been idle this long; 0 disables.",
+  "settings.contextCompression.agentSummaryEnabled": "Enable agent summary",
+  "settings.contextCompression.agentSummaryEnabledDescription":
+    "Before compressing, use the current model to summarize older conversation in batches (makes tool-less model requests; off by default).",
+  "settings.contextCompression.agentSummaryAggregateTokens": "Summary batch tokens",
+  "settings.contextCompression.agentSummaryAggregateTokensDescription":
+    "Visible-text tokens aggregated per batch (1,000–100,000, default 50,000; estimated with the latest usage calibration ratio); one model request per batch, stopping once the baseline threshold is reached.",
   "settings.contextCompression.unit.percent": "% of window",
   "settings.contextCompression.unit.tokens": "Fixed tokens",
   "settings.contextCompression.equivalentTokens": "About {tokens} tokens with a 200,000 window.",
   "settings.contextCompression.appliesToNewSessions":
     "Applies to sessions created afterwards; running sessions are unchanged.",
   "settings.contextCompression.invalid":
-    "Invalid value: percent 5–95, tokens 10,000–10,000,000, and the baseline threshold must be below the compress threshold.",
+    "Invalid value: percent 5–95, tokens 10,000–10,000,000, summary batch tokens 1,000–100,000, and the baseline threshold must be below the compress threshold.",
   "settings.contextCompression.saveError": "Failed to save context compression settings",
   "settings.subagents.description":
     "Manage user-level subagent Markdown files consumed by ZCode Agent.",

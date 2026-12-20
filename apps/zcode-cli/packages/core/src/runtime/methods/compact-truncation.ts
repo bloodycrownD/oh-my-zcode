@@ -25,7 +25,6 @@ import {
   type RuntimeMessageEntry,
 } from "../../agent/message-history.js";
 import { buildManualCompactBoundary } from "../../compact/manual.js";
-import { groupByAssistantStartedRounds } from "../../compact/rounds.js";
 import { resolveContextCompression } from "../../compact/context-compression-policy.js";
 import {
   CONTEXT_COMPRESSION_TRUNCATED_NOTICE,
@@ -193,10 +192,10 @@ export async function truncateOldestTurns(
     trigger: options.trigger,
     ...preservedSegmentFor(persisted.kept, summaryMessageId),
   });
-  await persistTruncationBoundary(runtime, {
+  await persistCompactSummaryBoundary(runtime, {
     boundary,
     model: options.model,
-    noticeText,
+    summaryText: noticeText,
     summaryMessageId,
     traceContext: options.traceContext,
   });
@@ -209,17 +208,7 @@ export async function truncateOldestTurns(
   options.events.push(boundaryEvent);
 
   // 与冷恢复同一条路径重建：边界提示 + 保留段 + 之后的消息。
-  runtime.messageHistory.reset();
-  const messages = (await runtime.sessionStore!.messages({ sessionID: runtime.sessionId })) ?? [];
-  await hydrateMessageHistoryFromSession({
-    artifactStore: runtime.artifactStore,
-    history: runtime.messageHistory,
-    messages,
-  });
-  runtime.clearDeferredHistoryHydration();
-  rebuildContextPrefix(runtime);
-  runtime.latestConversationMessageId = summaryMessageId;
-  runtime.readFileState.clear();
+  await rebuildRuntimeHistoryAfterCompactBoundary(runtime, summaryMessageId);
   const entries = invalidateAssistantTokenUsage(
     runtime.messageHistory.borrowReadOnlyRuntimeEntries(),
   );
@@ -273,8 +262,8 @@ interface PersistedCut {
 
 /**
  * 在持久化的活跃消息里，从最新的消息往前收，直到再加一条就会超过初始阈值；至少留 minMessages
- * 条（保护区）。收的范围会向前对齐到回合起点，不会砍出半个回合。dropAll 时只留保护区。
- * 返回 undefined 表示这次不能按持久化消息截。
+ * 条（保护区）。按消息粒度保留连续后缀，工具调用与结果在同一持久化消息内不拆对。
+ * dropAll 时只留保护区。返回 undefined 表示这次不能按持久化消息截。
  */
 async function loadPersistedCut(
   runtime: AgentRuntimeInternal,
@@ -293,15 +282,23 @@ async function loadPersistedCut(
   ]);
   // 带分支回退记录的会话，保留段与分支的交互没有验证过，先不动它的历史。
   if (session?.revert) return undefined;
-  const active = activeSessionMessages(messages ?? []).filter(isCompactPreservableSessionMessage);
-  const rounds = groupByAssistantStartedRounds(active, (message) => message.info.role);
+  const active = activeSessionMessages(messages ?? []).filter(
+    isCompactPreservableSessionMessage,
+  );
   const tokenScale = limits.tokenScale ?? 1;
   const extraTokens = (limits.extraLocalTokens ?? 0) * tokenScale;
-  const sizes = rounds.map((round) => persistedTokens(round) * tokenScale);
-  const counts = rounds.map((round) => round.length);
-  let start = rounds.length - 1;
+  if (active.length === 0) {
+    return {
+      active,
+      kept: [],
+      keptTokens: Math.ceil(extraTokens),
+      droppedMessageCount: 0,
+    };
+  }
+  const sizes = active.map((message) => persistedTokens([message]) * tokenScale);
+  let start = active.length - 1;
   let total = (sizes[start] ?? 0) + extraTokens;
-  let keptMessages = counts[start] ?? 0;
+  let keptMessages = 1;
   while (start > 0) {
     const mustKeep = keptMessages < limits.minMessages;
     if (!mustKeep && (limits.dropAll || total + (sizes[start - 1] ?? 0) > limits.baselineTokens)) {
@@ -309,9 +306,9 @@ async function loadPersistedCut(
     }
     start -= 1;
     total += sizes[start] ?? 0;
-    keptMessages += counts[start] ?? 0;
+    keptMessages += 1;
   }
-  const kept = rounds.slice(start).flat();
+  const kept = active.slice(start);
   return {
     active,
     kept,
@@ -338,7 +335,25 @@ function persistedTokens(messages: readonly MessageWithParts[]): number {
   return tokens;
 }
 
-function preservedSegmentFor(
+export async function rebuildRuntimeHistoryAfterCompactBoundary(
+  runtime: AgentRuntimeInternal,
+  summaryMessageId: MessageId,
+): Promise<void> {
+  if (!runtime.sessionStore) return;
+  runtime.messageHistory.reset();
+  const messages = (await runtime.sessionStore.messages({ sessionID: runtime.sessionId })) ?? [];
+  await hydrateMessageHistoryFromSession({
+    artifactStore: runtime.artifactStore,
+    history: runtime.messageHistory,
+    messages,
+  });
+  runtime.clearDeferredHistoryHydration();
+  rebuildContextPrefix(runtime);
+  runtime.latestConversationMessageId = summaryMessageId;
+  runtime.readFileState.clear();
+}
+
+export function preservedSegmentFor(
   kept: readonly MessageWithParts[],
   summaryMessageId: MessageId,
 ): { keptMessageCount: number; preservedSegment: CompactBoundaryPayload["preservedSegment"] } {
@@ -353,66 +368,82 @@ function preservedSegmentFor(
 }
 
 /** 与上游压缩摘要同一落库形状：一条隐藏的 user 消息 + 正文 + 带边界的 compaction part。 */
-async function persistTruncationBoundary(
+export async function persistCompactSummaryBoundary(
   runtime: AgentRuntimeInternal,
   input: {
     boundary: CompactBoundaryPayload;
     model: Model;
-    noticeText: string;
+    summaryText: string;
     summaryMessageId: MessageId;
     traceContext: TraceContext;
   },
 ): Promise<void> {
   if (!runtime.sessionStore) return;
   const created = Date.now();
-  await runtime.persistMessage(
-    {
-      id: input.summaryMessageId,
-      sessionID: runtime.sessionId,
-      role: "user",
-      time: { created },
-      summary: { title: "Compact summary", body: input.noticeText, diffs: [] },
-      agent: runtime.config.agentName ?? "zcode-agent",
-      modelSelection: resolvePersistedModel(runtime, input.model),
-      semantics: {
-        origin: "agent_runtime",
-        kind: "compact_summary",
-        uiVisibility: "hidden",
-        providerVisibility: "visible",
-        transcriptVisibility: "hidden",
+  let messagePersisted = false;
+  try {
+    await runtime.persistMessage(
+      {
+        id: input.summaryMessageId,
+        sessionID: runtime.sessionId,
+        role: "user",
+        time: { created },
+        summary: { title: "Compact summary", body: input.summaryText, diffs: [] },
+        agent: runtime.config.agentName ?? "zcode-agent",
+        modelSelection: resolvePersistedModel(runtime, input.model),
+        semantics: {
+          origin: "agent_runtime",
+          kind: "compact_summary",
+          uiVisibility: "hidden",
+          providerVisibility: "visible",
+          transcriptVisibility: "hidden",
+        },
+        system: runtime.config.systemPrompt,
+        tools: Object.fromEntries(runtime.getTools().map((tool) => [tool.name, true])),
       },
-      system: runtime.config.systemPrompt,
-      tools: Object.fromEntries(runtime.getTools().map((tool) => [tool.name, true])),
-    },
-    input.traceContext,
-  );
-  await runtime.persistPart(
-    {
-      id: createPartId(),
-      sessionID: runtime.sessionId,
-      messageID: input.summaryMessageId,
-      type: "text",
-      text: input.noticeText,
-      synthetic: true,
-      time: { start: created, end: created },
-    },
-    input.traceContext,
-  );
-  await runtime.persistPart(
-    {
-      id: createPartId(),
-      sessionID: runtime.sessionId,
-      messageID: input.summaryMessageId,
-      type: "compaction",
-      auto: input.boundary.trigger !== CompactTrigger.Manual,
-      trigger: input.boundary.trigger,
-      phase: input.boundary.phase,
-      compactReason: input.boundary.compactReason,
-      tail_start_id: input.boundary.lastSummarizedMessageId,
-      compactBoundary: input.boundary,
-    },
-    input.traceContext,
-  );
+      input.traceContext,
+    );
+    messagePersisted = true;
+    await runtime.persistPart(
+      {
+        id: createPartId(),
+        sessionID: runtime.sessionId,
+        messageID: input.summaryMessageId,
+        type: "text",
+        text: input.summaryText,
+        synthetic: true,
+        time: { start: created, end: created },
+      },
+      input.traceContext,
+    );
+    await runtime.persistPart(
+      {
+        id: createPartId(),
+        sessionID: runtime.sessionId,
+        messageID: input.summaryMessageId,
+        type: "compaction",
+        auto: input.boundary.trigger !== CompactTrigger.Manual,
+        trigger: input.boundary.trigger,
+        phase: input.boundary.phase,
+        compactReason: input.boundary.compactReason,
+        tail_start_id: input.boundary.lastSummarizedMessageId,
+        compactBoundary: input.boundary,
+      },
+      input.traceContext,
+    );
+  } catch (error) {
+    if (messagePersisted) {
+      try {
+        await runtime.sessionStore.removeMessage({
+          sessionID: runtime.sessionId,
+          messageID: input.summaryMessageId,
+        });
+      } catch {
+        // 清理失败不覆盖原始写入错误。
+      }
+    }
+    throw error;
+  }
 }
 
 function resolvePersistedModel(runtime: AgentRuntimeInternal, model: Model) {

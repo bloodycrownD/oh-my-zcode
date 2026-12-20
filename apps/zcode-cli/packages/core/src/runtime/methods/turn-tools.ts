@@ -361,6 +361,7 @@ export async function executeToolCallsForModelStep(
         result.toolName,
         modelContentForToolResult(result),
         isError,
+        options.assistantMessageId,
       ),
     ]);
     try {

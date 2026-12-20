@@ -279,6 +279,7 @@ export async function reactiveCompactAfterContextExceeded(
       model: context.model,
       traceContext: turnTraceContext,
       dropAllRemovable: plan.dropAllRemovableTurns,
+      skipAgentSummary: plan.dropAllRemovableTurns,
     });
     context.turnRequestState.entries = result.entries;
     context.turnRequestState.dropAllRemovableTurns = plan.dropAllRemovableTurns;

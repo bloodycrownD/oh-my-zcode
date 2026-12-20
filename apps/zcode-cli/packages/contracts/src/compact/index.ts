@@ -57,6 +57,10 @@ export interface ContextCompressionPolicy {
   fieldCapChars: number;
   /** 闲置多少分钟后触发第一级；0 为关闭。 */
   idleMinutes: number;
+  /** 是否开启步骤 4 的 AGENT 总结（默认关闭，会发起无工具摘要模型请求）。 */
+  agentSummaryEnabled: boolean;
+  /** AGENT 总结按多少可见文本 token 聚合一批（默认 50000）。 */
+  agentSummaryAggregateTokens: number;
 }
 
 export const DEFAULT_CONTEXT_COMPRESSION_POLICY: ContextCompressionPolicy = {
@@ -65,6 +69,8 @@ export const DEFAULT_CONTEXT_COMPRESSION_POLICY: ContextCompressionPolicy = {
   protectedMessages: 20,
   fieldCapChars: 1500,
   idleMinutes: 60,
+  agentSummaryEnabled: false,
+  agentSummaryAggregateTokens: 50_000,
 };
 
 export const CONTEXT_COMPRESSION_LIMITS = {
@@ -73,6 +79,7 @@ export const CONTEXT_COMPRESSION_LIMITS = {
   protectedMessages: { min: 1, max: 200 },
   fieldCapChars: { min: 200, max: 20_000 },
   idleMinutes: { min: 0, max: 1440 },
+  agentSummaryAggregateTokens: { min: 1_000, max: 100_000 },
 } as const;
 
 /** 窗口未知时按 200,000 估算，与产品新增模型时的窗口兜底一致。 */

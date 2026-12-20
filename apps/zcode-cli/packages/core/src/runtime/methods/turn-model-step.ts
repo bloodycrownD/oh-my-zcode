@@ -332,6 +332,8 @@ export async function runModelBackedTurnStep(
             state.model
               ? { providerId: state.model.providerId, modelId: state.model.modelId }
               : undefined,
+            undefined,
+            assistantMessageId,
           ),
         ]);
         recordModelHistoryRound(state);
@@ -667,7 +669,7 @@ export async function runModelBackedTurnStep(
   state.toolCallCount += executableToolCalls.length;
   // 合并修复：工具调用 assistant 必须同时进入 canonical history 与本轮 request history。
   // 只写 canonical history 会让紧随其后的工具结果失去对应 assistant tool-call。
-  if (commitAssistantToTurnRequest(this, state, result, executableToolCalls)) {
+  if (commitAssistantToTurnRequest(this, state, result, executableToolCalls, assistantMessageId)) {
     recordModelHistoryRound(state);
   }
   const toolStepResult = await executeToolCallsForModelStep.call(this, state, {

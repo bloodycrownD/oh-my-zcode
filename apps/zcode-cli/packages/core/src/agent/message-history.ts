@@ -10,6 +10,7 @@ import {
   type ModelMessageContentBlock,
   type Model,
   type ModelReasoningContentBlock,
+  type MessageId,
   type TokenUsageInfo,
 } from "@zcode/contracts";
 import { SYSTEM_REMINDER_SOURCES, type SystemReminderSource } from "../system-reminder/source.js";
@@ -39,7 +40,8 @@ export type RuntimeMessageSource =
   | SystemReminderSource
   | "shared_context"
   | "real_user"
-  | "legacy_synthetic";
+  | "legacy_synthetic"
+  | "compact_summary";
 
 export interface RuntimeMessageMetadata {
   source: RuntimeMessageSource;
@@ -50,6 +52,8 @@ export interface RuntimeMessageMessageEntry {
   kind?: "message";
   message: ModelInputMessage;
   metadata?: RuntimeMessageMetadata;
+  /** 来源持久化消息 ID；仅用于 History 路径解析，不进入 provider 投影或持久化。 */
+  sourceMessageId?: MessageId;
   /** 已提交 assistant 自己的 provider tokens；不会发送到 provider。 */
   tokens?: TokenUsageInfo;
   /** 仅在当前 query 内生效；不得进入 canonical history 或 Session persistence。 */
@@ -100,7 +104,7 @@ export interface MessageHistory {
   init(systemPromptOrMessages?: string | Array<ModelInputMessage | RuntimeMessageEntry>): void;
 
   // Add user message
-  addUser(content: ModelMessageContent, metadata?: RuntimeMessageMetadata): void;
+  addUser(content: ModelMessageContent, metadata?: RuntimeMessageMetadata, sourceMessageId?: MessageId): void;
 
   // Add structured internal context that provider projection renders at request time.
   addAttachment(source: SystemReminderSource, content: string): void;
@@ -115,6 +119,7 @@ export interface MessageHistory {
     reasoning?: ReasoningContentInput[],
     model?: Pick<Model, "providerId" | "modelId">,
     tokens?: TokenUsageInfo,
+    sourceMessageId?: MessageId,
   ): void;
 
   // Add tool result
@@ -124,6 +129,7 @@ export interface MessageHistory {
     content: ModelMessageContent,
     success: boolean,
     isError?: boolean,
+    sourceMessageId?: MessageId,
   ): void;
 
   // 借用当前权威 entries，只允许同步只读；跨异步边界时由调用方做数组浅快照。
@@ -180,8 +186,8 @@ export class MessageHistoryImpl implements MessageHistory {
     };
   }
 
-  addUser(content: ModelMessageContent, metadata?: RuntimeMessageMetadata): void {
-    this.entries.push(createRuntimeUserEntry(content, metadata));
+  addUser(content: ModelMessageContent, metadata?: RuntimeMessageMetadata, sourceMessageId?: MessageId): void {
+    this.entries.push(createRuntimeUserEntry(content, metadata, sourceMessageId));
     this.cacheStats.totalMessages = this.entries.length;
   }
 
@@ -201,6 +207,7 @@ export class MessageHistoryImpl implements MessageHistory {
     reasoning?: ReasoningContentInput[],
     model?: Pick<Model, "providerId" | "modelId">,
     tokens?: TokenUsageInfo,
+    sourceMessageId?: MessageId,
   ): void {
     const reasoningBlocks = reasoning?.map((block) => cloneReasoningBlock(block)) ?? [];
     this.entries.push({
@@ -220,6 +227,7 @@ export class MessageHistoryImpl implements MessageHistory {
         })),
         ...(model ? { providerId: model.providerId, modelId: model.modelId } : {}),
       },
+      ...(sourceMessageId ? { sourceMessageId } : {}),
       ...(tokens ? { tokens: cloneTokenUsageInfo(tokens) } : {}),
     });
     this.cacheStats.totalMessages = this.entries.length;
@@ -231,8 +239,11 @@ export class MessageHistoryImpl implements MessageHistory {
     content: ModelMessageContent,
     success: boolean,
     isError = !success,
+    sourceMessageId?: MessageId,
   ): void {
-    this.entries.push(createRuntimeToolResultEntry(toolCallId, toolName, content, isError));
+    this.entries.push(
+      createRuntimeToolResultEntry(toolCallId, toolName, content, isError, sourceMessageId),
+    );
     this.cacheStats.totalMessages = this.entries.length;
   }
 
@@ -338,6 +349,16 @@ export function legacySyntheticRuntimeMetadata(): RuntimeMessageMetadata {
   return { source: "legacy_synthetic" };
 }
 
+export function compactSummaryRuntimeMetadata(): RuntimeMessageMetadata {
+  return { source: "compact_summary" };
+}
+
+export function isCompactSummaryRuntimeEntry(
+  entry: RuntimeMessageEntry,
+): entry is RuntimeMessageMessageEntry {
+  return entry.kind !== "attachment" && entry.metadata?.source === "compact_summary";
+}
+
 export function todoReminderRuntimeMetadata(): RuntimeMessageMetadata {
   return { source: "todo_reminder" };
 }
@@ -356,6 +377,7 @@ export function systemReminderAttachmentEntry(
 export function createRuntimeUserEntry(
   content: ModelMessageContent,
   metadata?: RuntimeMessageMetadata,
+  sourceMessageId?: MessageId,
 ): RuntimeMessageMessageEntry {
   return {
     message: {
@@ -363,6 +385,7 @@ export function createRuntimeUserEntry(
       content,
     },
     metadata: cloneRuntimeMessageMetadata(metadata),
+    ...(sourceMessageId ? { sourceMessageId } : {}),
   };
 }
 
@@ -372,6 +395,7 @@ export function createRuntimeAssistantEntry(
   reasoning?: readonly ReasoningContentInput[],
   model?: Pick<Model, "providerId" | "modelId">,
   tokens?: TokenUsageInfo,
+  sourceMessageId?: MessageId,
 ): RuntimeMessageMessageEntry {
   const reasoningBlocks = reasoning?.map((block) => cloneReasoningBlock(block)) ?? [];
   return {
@@ -391,6 +415,7 @@ export function createRuntimeAssistantEntry(
       })),
       ...(model ? { providerId: model.providerId, modelId: model.modelId } : {}),
     },
+    ...(sourceMessageId ? { sourceMessageId } : {}),
     ...(tokens ? { tokens: cloneTokenUsageInfo(tokens) } : {}),
   };
 }
@@ -400,6 +425,7 @@ export function createRuntimeToolResultEntry(
   toolName: string,
   content: ModelMessageContent,
   isError: boolean,
+  sourceMessageId?: MessageId,
 ): RuntimeMessageMessageEntry {
   return {
     message: {
@@ -409,6 +435,7 @@ export function createRuntimeToolResultEntry(
       toolName,
       isError,
     },
+    ...(sourceMessageId ? { sourceMessageId } : {}),
   };
 }
 
@@ -447,6 +474,7 @@ export function cloneRuntimeMessageEntry(entry: RuntimeMessageEntry): RuntimeMes
   return {
     message: cloneModelInputMessage(entry.message),
     metadata: cloneRuntimeMessageMetadata(entry.metadata),
+    ...(entry.sourceMessageId ? { sourceMessageId: entry.sourceMessageId } : {}),
     ...(entry.tokens ? { tokens: cloneTokenUsageInfo(entry.tokens) } : {}),
     ...(entry.queryScope ? { queryScope: entry.queryScope } : {}),
   };

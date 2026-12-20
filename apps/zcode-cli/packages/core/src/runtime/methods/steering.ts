@@ -1403,6 +1403,7 @@ async function drainPendingInputUnlocked(
     const runtimeEntry = createRuntimeUserEntry(
       buildUserContentFromTurn(pendingInput.input, resolvedAttachments),
       runtimeInputMetadata(inputPresentation) ?? realUserRuntimeMetadata(),
+      messageId,
     );
     this.messageHistory.addEntries([runtimeEntry]);
     runtimeEntries.push(runtimeEntry);

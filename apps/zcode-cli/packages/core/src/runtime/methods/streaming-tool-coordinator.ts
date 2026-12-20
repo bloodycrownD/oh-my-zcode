@@ -189,7 +189,14 @@ export function createStreamingToolCoordinator(
       // 合并修复：恢复请求依赖 assistant tool-call 与随后 tool result 成对出现。
       // 因此必须同步推进本轮 request history，不能只更新 canonical history。
       commitTurnRequestEntries(runtime, state.turnRequestState, [
-        createRuntimeAssistantEntry("", toolCalls, undefined, options.model),
+        createRuntimeAssistantEntry(
+          "",
+          toolCalls,
+          undefined,
+          options.model,
+          undefined,
+          options.assistantMessageId,
+        ),
       ]);
       state.turnMachine = new TurnMachineImpl(state.turnMachine.receiveModelResponse(""));
       await executeToolCallsForModelStep.call(runtime, state, {

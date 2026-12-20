@@ -33,7 +33,7 @@ export interface LocalMicrocompactPolicyConfig {
   /** 不看阈值与闲置时间直接触发（手动 /compact、提示过长恢复）。 */
   force?: boolean;
   /** 人工触发时使用的触发源，缺省为 manual。 */
-  forcedTrigger?: Extract<MicrocompactTrigger, "manual" | "reactive">;
+  forcedTrigger?: MicrocompactTrigger;
   resultTruncateNotice?: string;
   inputTruncateNotice?: string;
 }
@@ -93,9 +93,11 @@ export function maybeLocalMicrocompactMessages<T extends LocalMicrocompactMessag
   nowMs?: number;
   /** 最近 provider usage 校准后的比例；省略时退回纯本地字符估算。 */
   tokenCalibration?: TokenEstimateCalibration;
+  /** 由运行时按统一保护区口径换算得到的投影消息起点；省略时按投影消息数量自行计算。 */
+  protectedStartIndex?: number;
 }): LocalMicrocompactResult<T> {
   const config = input.config ?? {};
-  const messages = input.messages.map(cloneLocalMicrocompactMessage);
+  let messages = input.messages.map(cloneLocalMicrocompactMessage);
   const estimatedTokenCount = calibrateLocalTokens(
     estimateMessageTokens(messages),
     input.tokenCalibration,
@@ -123,14 +125,28 @@ export function maybeLocalMicrocompactMessages<T extends LocalMicrocompactMessag
     };
   }
 
-  const protectedStartIndex = resolveProtectedStartIndex(messages, config);
+  const protectedStartIndex =
+    input.protectedStartIndex !== undefined
+      ? input.protectedStartIndex
+      : resolveProtectedStartIndex(messages, config);
   const resultCandidates = collectTruncatableToolResults(
     messages,
     config,
     input.resolveToolResultName,
   );
   const inputCandidates = collectToolCallInputs(messages, config);
-  if (resultCandidates.length === 0 && inputCandidates.length === 0) {
+  const hasReasoningCandidates = messages
+    .slice(0, protectedStartIndex)
+    .some(
+      (message) =>
+        message.role === "assistant" &&
+        typeof message.content !== "string" &&
+        message.content.some(
+          (block) =>
+            block && typeof block === "object" && "type" in block && block.type === "reasoning",
+        ),
+    );
+  if (resultCandidates.length === 0 && inputCandidates.length === 0 && !hasReasoningCandidates) {
     return {
       decision: { estimatedTokenCount, reason: "no_candidates", thresholdTokens, trigger },
       messages,
@@ -177,7 +193,31 @@ export function maybeLocalMicrocompactMessages<T extends LocalMicrocompactMessag
     truncatedInputIds.push(candidate.toolCallId);
   }
 
-  if (truncatedResultCount === 0 && truncatedInputCount === 0) {
+  // 保护区外 reasoning 整块移除；只有 reasoning 的 assistant 条目一并移除。
+  let removedReasoningBlocks = 0;
+  const removedReasoningEntryIndexes = new Set<number>();
+  for (let index = 0; index < messages.length && index < protectedStartIndex; index += 1) {
+    const message = messages[index]!;
+    if (message.role !== "assistant" || typeof message.content === "string") continue;
+    const filtered = message.content.filter((block) => {
+      if (block && typeof block === "object" && "type" in block && block.type === "reasoning") {
+        removedReasoningBlocks += 1;
+        return false;
+      }
+      return true;
+    });
+    if (filtered.length === message.content.length) continue;
+    if (filtered.length === 0 && (message.toolCalls?.length ?? 0) === 0) {
+      removedReasoningEntryIndexes.add(index);
+      continue;
+    }
+    messages[index] = { ...message, content: filtered as ModelMessageContent };
+  }
+  if (removedReasoningEntryIndexes.size > 0) {
+    messages = messages.filter((_, index) => !removedReasoningEntryIndexes.has(index));
+  }
+
+  if (truncatedResultCount === 0 && truncatedInputCount === 0 && removedReasoningBlocks === 0) {
     return {
       decision: { estimatedTokenCount, reason: "nothing_to_truncate", thresholdTokens, trigger },
       messages,
@@ -190,7 +230,7 @@ export function maybeLocalMicrocompactMessages<T extends LocalMicrocompactMessag
   );
   const tokensSaved = Math.max(0, estimatedTokenCount - postTokenCount);
   const minSavings = positiveInt(config.minTokenSavings) ?? DEFAULT_MICROCOMPACT_MIN_TOKEN_SAVINGS;
-  if (tokensSaved < minSavings) {
+  if (tokensSaved < minSavings && removedReasoningBlocks === 0) {
     return {
       decision: { estimatedTokenCount, reason: "below_min_savings", thresholdTokens, trigger },
       messages: input.messages.map(cloneLocalMicrocompactMessage),

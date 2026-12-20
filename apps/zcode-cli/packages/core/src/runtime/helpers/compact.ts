@@ -1,4 +1,5 @@
 import type { ModelToolContract } from "@zcode/contracts";
+import { MicrocompactStrategy, MicrocompactTrigger } from "@zcode/contracts";
 import type { LocalMicrocompactPolicyConfig } from "../deps.js";
 import {
   cloneModelMessageContent,
@@ -6,8 +7,15 @@ import {
   type RuntimeMessageEntry,
 } from "../../agent/message-history.js";
 import { buildProviderRequestMessages } from "./provider-request-messages.js";
-import { maybeLocalMicrocompactMessages } from "../../compact/microcompact.js";
 import {
+  DEFAULT_MICROCOMPACT_PROTECTED_MESSAGES,
+  maybeLocalMicrocompactMessages,
+  type LocalMicrocompactBoundaryPayload,
+} from "../../compact/microcompact.js";
+import { resolveProtectedEntryStartIndex } from "../../compact/protected-zone.js";
+import { estimateEntryTokenCounts } from "../../compact/drop-oldest-turns.js";
+import {
+  calibrateLocalTokens,
   estimateToolDefinitionTokens,
   resolveTokenEstimateCalibration,
 } from "../../compact/usage-token-calibration.js";
@@ -15,9 +23,10 @@ import {
 export interface RuntimeMicrocompactResult {
   decision: ReturnType<typeof maybeLocalMicrocompactMessages>["decision"];
   entries: readonly RuntimeMessageEntry[];
-  payload?: ReturnType<typeof maybeLocalMicrocompactMessages>["payload"];
-  /** 写回前按最近 provider usage 算出的本地 token 比例；写回让锚点失效后第二级仍沿用这一次的比例。 */
+  payload?: LocalMicrocompactBoundaryPayload;
+  /** 写回前按最近 provider usage 算出的本地 token 比例；写回让锚点失效后后续步骤仍沿用这一次的比例。 */
   tokenCalibration?: ReturnType<typeof resolveTokenEstimateCalibration>;
+  removedReasoningBlocks?: number;
 }
 
 export function maybeLocalMicrocompactRuntimeEntries(input: {
@@ -28,6 +37,8 @@ export function maybeLocalMicrocompactRuntimeEntries(input: {
   useMidConversationSystem?: boolean;
   /** 工具定义参与 usage 校准比例的分母；不传时不做校准，退回纯本地估算。 */
   tools?: readonly ModelToolContract[];
+  /** 流水线起始时算好的校准，步骤 1 与后续步骤复用同一 scale。 */
+  tokenCalibration?: ReturnType<typeof resolveTokenEstimateCalibration>;
 }): RuntimeMicrocompactResult {
   const projection = buildProviderRequestMessages({
     entries: input.entries,
@@ -35,29 +46,44 @@ export function maybeLocalMicrocompactRuntimeEntries(input: {
     useMidConversationSystem: input.useMidConversationSystem,
   });
   const tokenCalibration =
-    input.tools === undefined
+    input.tokenCalibration ??
+    (input.tools === undefined
       ? undefined
       : resolveTokenEstimateCalibration({
           projection,
           toolDefinitionLocalTokens: estimateToolDefinitionTokens(input.tools),
-        });
+        }));
+
+  // 统一保护区口径：按运行时原始对话条目计数，再把边界映射到 provider 投影消息。
+  const protectedEntryStartIndex = resolveProtectedEntryStartIndex(
+    input.entries,
+    positiveInt(input.config?.protectedMessages) ?? DEFAULT_MICROCOMPACT_PROTECTED_MESSAGES,
+  );
+  const protectedEntries = new Set(input.entries.slice(protectedEntryStartIndex));
+  let projectedProtectedStartIndex = projection.messages.length;
+  projection.sourceEntries.forEach((source, projectedIndex) => {
+    if (source && protectedEntries.has(source)) {
+      projectedProtectedStartIndex = Math.min(projectedProtectedStartIndex, projectedIndex);
+    }
+  });
+
   const result = maybeLocalMicrocompactMessages({
     config: input.config,
     lastAssistantCompletedAtMs: input.lastAssistantCompletedAtMs,
     messages: projection.messages,
     tokenCalibration,
-    // 候选分类读取权威目标身份，token 估算继续使用真实 provider 包装。
+    protectedStartIndex: projectedProtectedStartIndex,
     resolveToolResultName: (message, index) => {
       const source = projection.sourceEntries[index];
       return source && !isRuntimeAttachmentEntry(source)
         ? source.message.toolName
         : message.toolName;
     },
-    // 回合边界只认真实的用户消息；系统提醒等附件也会投影成 user 角色，不能算作回合。
     nowMs: input.nowMs,
   });
 
-  if (!result.payload) {
+  const trigger: MicrocompactTrigger | undefined = result.decision.trigger;
+  if (!trigger) {
     return {
       decision: result.decision,
       entries: input.entries,
@@ -65,13 +91,98 @@ export function maybeLocalMicrocompactRuntimeEntries(input: {
     };
   }
 
+  let entries = [...input.entries];
+  if (result.payload) {
+    entries = applyToolTruncationToEntries({
+      entries,
+      messages: result.messages,
+      payload: result.payload,
+    });
+  }
+
+  // 新增：保护区外 reasoning 整块移除（不改签名/providerOptions；保护区内原样保留）。
+  let removedReasoningBlocks = 0;
+  const removedEntryIndexes = new Set<number>();
+  for (let index = 0; index < entries.length && index < protectedEntryStartIndex; index += 1) {
+    const entry = entries[index]!;
+    if (isRuntimeAttachmentEntry(entry) || entry.message.role !== "assistant") continue;
+    const content = entry.message.content;
+    if (typeof content === "string" || !Array.isArray(content)) continue;
+    const filtered = content.filter((block) => {
+      if (block && typeof block === "object" && "type" in block && block.type === "reasoning") {
+        removedReasoningBlocks += 1;
+        return false;
+      }
+      return true;
+    });
+    if (filtered.length === content.length) continue;
+    const toolCalls = entry.message.toolCalls ?? [];
+    if (filtered.length === 0 && toolCalls.length === 0) {
+      removedEntryIndexes.add(index);
+      entries[index] = entry;
+      continue;
+    }
+    entries[index] = {
+      ...entry,
+      message: { ...entry.message, content: filtered },
+    };
+  }
+  if (removedEntryIndexes.size > 0) {
+    entries = entries.filter((_, index) => !removedEntryIndexes.has(index));
+  }
+
+  if (!result.payload && removedReasoningBlocks === 0) {
+    return {
+      decision: result.decision,
+      entries: input.entries,
+      tokenCalibration,
+    };
+  }
+
+  const preTokenCount = result.decision.estimatedTokenCount;
+  const postLocalTokens = estimateEntryTokenCounts(
+    entries,
+    input.useMidConversationSystem,
+  ).reduce((total, count) => total + count, 0);
+  const postTokenCount = calibrateLocalTokens(postLocalTokens, tokenCalibration);
+  const tokensSaved = Math.max(0, preTokenCount - postTokenCount);
+  const payload: LocalMicrocompactBoundaryPayload = {
+    clearedMessageCount: result.payload?.clearedMessageCount ?? 0,
+    clearedToolCallIds: result.payload?.clearedToolCallIds ?? [],
+    keptToolCallIds: result.payload?.keptToolCallIds ?? [],
+    postMicrocompactTokenCount: postTokenCount,
+    preMicrocompactTokenCount: preTokenCount,
+    strategy: MicrocompactStrategy.LocalToolIoTruncate,
+    tokensSaved,
+    trigger: result.payload?.trigger ?? trigger,
+    truncatedToolCallIds: result.payload?.truncatedToolCallIds ?? [],
+  };
+
+  return {
+    decision: {
+      ...result.decision,
+      reason: "applied",
+      estimatedTokenCount: preTokenCount,
+      trigger: payload.trigger,
+    },
+    entries,
+    payload,
+    tokenCalibration,
+    ...(removedReasoningBlocks > 0 ? { removedReasoningBlocks } : {}),
+  };
+}
+
+function applyToolTruncationToEntries(input: {
+  entries: RuntimeMessageEntry[];
+  messages: ReturnType<typeof maybeLocalMicrocompactMessages>["messages"];
+  payload: LocalMicrocompactBoundaryPayload;
+}): RuntimeMessageEntry[] {
   const entries = [...input.entries];
-  const clearedToolCallIds = new Set<string>(result.payload.clearedToolCallIds);
-  const truncatedInputToolCallIds = new Set<string>(
-    result.payload.truncatedToolCallIds?.filter((id) => !clearedToolCallIds.has(id)) ?? [],
-  );
+  const clearedToolCallIds = new Set<string>(input.payload.clearedToolCallIds);
+  const truncatedInputByIds = new Set<string>(input.payload.truncatedToolCallIds ?? []);
+  for (const id of clearedToolCallIds) truncatedInputByIds.add(id);
   const clearedContentByToolCallId = new Map(
-    result.messages
+    input.messages
       .filter(
         (message) =>
           message.role === "tool" &&
@@ -81,9 +192,9 @@ export function maybeLocalMicrocompactRuntimeEntries(input: {
       .map((message) => [message.toolCallId!, cloneModelMessageContent(message.content)]),
   );
   const truncatedInputByToolCallId = new Map<string, unknown>();
-  for (const message of result.messages) {
+  for (const message of input.messages) {
     for (const toolCall of message.toolCalls ?? []) {
-      if (truncatedInputToolCallIds.has(toolCall.id)) {
+      if (truncatedInputByIds.has(toolCall.id)) {
         truncatedInputByToolCallId.set(toolCall.id, toolCall.input);
       }
     }
@@ -107,8 +218,6 @@ export function maybeLocalMicrocompactRuntimeEntries(input: {
     if (entry.message.role !== "tool" || !entry.message.toolCallId) continue;
     const clearedContent = clearedContentByToolCallId.get(entry.message.toolCallId);
     if (!clearedContent) continue;
-    // microcompact 只改被清理的 tool result；对该 entry 做 copy-on-write，
-    // 避免为了保护 MessageHistory 的只读借用而深拷贝整段历史。
     entries[index] = {
       ...entry,
       message: {
@@ -117,11 +226,10 @@ export function maybeLocalMicrocompactRuntimeEntries(input: {
       },
     };
   }
+  return entries;
+}
 
-  return {
-    decision: result.decision,
-    entries,
-    payload: result.payload,
-    tokenCalibration,
-  };
+function positiveInt(value: number | undefined): number | undefined {
+  if (value === undefined || !Number.isFinite(value) || value <= 0) return undefined;
+  return Math.floor(value);
 }

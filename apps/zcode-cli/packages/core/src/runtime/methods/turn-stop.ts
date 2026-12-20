@@ -44,7 +44,13 @@ export async function persistCompletedAssistantStep(
   if (!model) {
     throw new Error("Model-backed assistant persistence requires the loop Model");
   }
-  let committed = commitAssistantToTurnRequest(runtime, state, options.result, undefined);
+  let committed = commitAssistantToTurnRequest(
+    runtime,
+    state,
+    options.result,
+    undefined,
+    options.assistantMessageId,
+  );
   if (!committed && options.includeEmptyAssistant) {
     commitTurnRequestEntries(runtime, state.turnRequestState, [
       createRuntimeAssistantEntry(
@@ -53,6 +59,7 @@ export async function persistCompletedAssistantStep(
         undefined,
         model,
         toTokenUsageInfo(options.result.usage),
+        options.assistantMessageId,
       ),
     ]);
     committed = true;

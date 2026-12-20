@@ -502,7 +502,12 @@ export async function executeTurnCommand(
               browserAmbientContext: options?.browserAmbientContext,
             }).map((entry) => {
               const metadata = runtimeInputMetadata(options?.inputPresentation);
-              return entry.kind !== "attachment" && metadata ? { ...entry, metadata } : entry;
+              if (entry.kind === "attachment") return entry;
+              return {
+                ...entry,
+                ...(metadata ? { metadata } : {}),
+                sourceMessageId: userMessageId,
+              };
             }),
           );
           // /init 和自定义 slash command 会把模型输入展开成较长的内部

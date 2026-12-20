@@ -26,6 +26,7 @@ import {
 } from "../system-reminder/prompt-attachment.js";
 import { persistedTokenUsageBaseline } from "./message-history-usage.js";
 import {
+  compactSummaryRuntimeMetadata,
   isKnownSystemReminderSource,
   legacySyntheticRuntimeMetadata,
   realUserRuntimeMetadata,
@@ -99,7 +100,12 @@ export async function hydrateMessageHistoryFromSession(input: {
         continue;
       }
 
-      const entries = await userEntriesFromParts(parts, input.artifactStore);
+      const entries = await userEntriesFromParts(
+        parts,
+        input.artifactStore,
+        message.info.id,
+        message.info.semantics?.kind === "compact_summary",
+      );
       if (entries.length === 0) continue;
       const presentation = runtimeInputMetadata(
         (message.info.metadata as Record<string, unknown> | undefined)?.inputPresentation,
@@ -143,6 +149,7 @@ export async function hydrateMessageHistoryFromSession(input: {
         ? { modelId: message.info.modelId, providerId: message.info.providerId }
         : undefined,
       message.info.tokens,
+      message.info.id,
     );
     appliedMessageCount++;
 
@@ -168,7 +175,14 @@ export async function hydrateMessageHistoryFromSession(input: {
               )
             : undefined;
         const content = projectedMediaContent ?? part.state.output;
-        input.history.addToolResult(part.callID, providerToolName, content, true);
+        input.history.addToolResult(
+          part.callID,
+          providerToolName,
+          content,
+          true,
+          undefined,
+          message.info.id,
+        );
         continue;
       }
 
@@ -181,12 +195,21 @@ export async function hydrateMessageHistoryFromSession(input: {
           providerToolName,
           typeof persistedModelContent === "string" ? persistedModelContent : part.state.error,
           false,
+          undefined,
+          message.info.id,
         );
         continue;
       }
 
       interruptedToolCount++;
-      input.history.addToolResult(part.callID, providerToolName, INTERRUPTED_TOOL_RESULT, false);
+      input.history.addToolResult(
+        part.callID,
+        providerToolName,
+        INTERRUPTED_TOOL_RESULT,
+        false,
+        undefined,
+        message.info.id,
+      );
     }
   }
 
@@ -266,6 +289,8 @@ function dedupeParts(parts: MessagePart[]): MessagePart[] {
 async function userEntriesFromParts(
   parts: MessagePart[],
   artifactStore: ToolArtifactStorePort | undefined,
+  sourceMessageId?: MessageId,
+  isCompactSummary = false,
 ): Promise<RuntimeMessageEntry[]> {
   const attachmentBlocks: ModelMessageContentBlock[] = [];
   // 媒体数据块（image/video）统一后置组，恢复顺序对齐 live 主路径 [text, media]。
@@ -321,7 +346,9 @@ async function userEntriesFromParts(
     },
   );
   const hasUserContent = modelMessageContentToText(content).trim().length > 0;
-  const userMetadata = metadataFromUserParts(parts);
+  const userMetadata = isCompactSummary
+    ? compactSummaryRuntimeMetadata()
+    : metadataFromUserParts(parts);
   // 文本附件从原始 file part 恢复为 prompt_attachment 后，空正文的
   // real_user envelope 曾被 trim 判空丢弃，导致 live 与 resume 的 provider history 不一致。
   // 这里只恢复 Agent 内存锚点；bare-empty 和纯 synthetic/meta user 仍不生成空消息。
@@ -340,6 +367,9 @@ async function userEntriesFromParts(
           {
             message: { role: "user" as const, content },
             metadata: userMetadata,
+            ...(sourceMessageId && userMetadata.source === "real_user"
+              ? { sourceMessageId }
+              : {}),
           },
         ]
       : []),

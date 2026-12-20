@@ -14,6 +14,8 @@ export interface ContextCompressionForm {
   protectedMessages: string;
   fieldCapChars: string;
   idleMinutes: string;
+  agentSummaryEnabled: boolean;
+  agentSummaryAggregateTokens: string;
 }
 
 export const CONTEXT_COMPRESSION_DEFAULTS = {
@@ -22,6 +24,8 @@ export const CONTEXT_COMPRESSION_DEFAULTS = {
   protectedMessages: 20,
   fieldCapChars: 1500,
   idleMinutes: 60,
+  agentSummaryEnabled: false,
+  agentSummaryAggregateTokens: 50_000,
 } as const;
 
 export const CONTEXT_COMPRESSION_RANGES = {
@@ -30,6 +34,7 @@ export const CONTEXT_COMPRESSION_RANGES = {
   protectedMessages: { min: 1, max: 200 },
   fieldCapChars: { min: 200, max: 20_000 },
   idleMinutes: { min: 0, max: 1440 },
+  agentSummaryAggregateTokens: { min: 1_000, max: 100_000 },
 } as const;
 
 /** 与代理侧一致：窗口未知按 200,000。 */
@@ -73,6 +78,12 @@ export function contextCompressionToForm(
     ),
     fieldCapChars: String(config?.fieldCapChars ?? CONTEXT_COMPRESSION_DEFAULTS.fieldCapChars),
     idleMinutes: String(config?.idleMinutes ?? CONTEXT_COMPRESSION_DEFAULTS.idleMinutes),
+    agentSummaryEnabled:
+      config?.agentSummaryEnabled ?? CONTEXT_COMPRESSION_DEFAULTS.agentSummaryEnabled,
+    agentSummaryAggregateTokens: String(
+      config?.agentSummaryAggregateTokens ??
+        CONTEXT_COMPRESSION_DEFAULTS.agentSummaryAggregateTokens,
+    ),
   };
 }
 
@@ -81,7 +92,8 @@ export type ContextCompressionField =
   | "baselineThreshold"
   | "protectedMessages"
   | "fieldCapChars"
-  | "idleMinutes";
+  | "idleMinutes"
+  | "agentSummaryAggregateTokens";
 
 export function validateContextCompressionForm(
   form: ContextCompressionForm,
@@ -99,6 +111,11 @@ export function validateContextCompressionForm(
     ["protectedMessages", form.protectedMessages, CONTEXT_COMPRESSION_RANGES.protectedMessages],
     ["fieldCapChars", form.fieldCapChars, CONTEXT_COMPRESSION_RANGES.fieldCapChars],
     ["idleMinutes", form.idleMinutes, CONTEXT_COMPRESSION_RANGES.idleMinutes],
+    [
+      "agentSummaryAggregateTokens",
+      form.agentSummaryAggregateTokens,
+      CONTEXT_COMPRESSION_RANGES.agentSummaryAggregateTokens,
+    ],
   ];
   for (const [field, raw, range] of intFields) {
     const value = Number(raw);
@@ -139,6 +156,8 @@ export function contextCompressionFromForm(
       protectedMessages: Number(form.protectedMessages),
       fieldCapChars: Number(form.fieldCapChars),
       idleMinutes: Number(form.idleMinutes),
+      agentSummaryEnabled: form.agentSummaryEnabled,
+      agentSummaryAggregateTokens: Number(form.agentSummaryAggregateTokens),
     },
   };
 }

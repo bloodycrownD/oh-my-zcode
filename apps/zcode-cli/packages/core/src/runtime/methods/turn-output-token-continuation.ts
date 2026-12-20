@@ -110,6 +110,7 @@ export function commitAssistantToTurnRequest(
   state: RegularTurnLoopState,
   result: RuntimeModelTextResult,
   toolCalls: Parameters<typeof createRuntimeAssistantEntry>[1],
+  sourceMessageId?: Parameters<typeof createRuntimeAssistantEntry>[5],
 ): boolean {
   const reasoning = result.reasoning?.filter(hasAssistantReasoningContent);
   const hasAssistantContent =
@@ -125,6 +126,7 @@ export function commitAssistantToTurnRequest(
       reasoning,
       modelRef,
       toTokenUsageInfo(result.usage),
+      sourceMessageId,
     ),
   ]);
   return true;

@@ -202,6 +202,14 @@ interface VisibleMessage {
   ordinal: number;
 }
 
+/** 活跃分支的可见 History 消息（0-based ordinal 已转成 1-based）；供路径解析与目录列举共用口径。 */
+export function visibleActiveHistoryMessages(
+  sessionNode: HistorySessionNode,
+  messages: readonly MessageWithParts[],
+): readonly VisibleMessage[] {
+  return activeVisible(sessionNode, messages);
+}
+
 function visibleMessages(messages: readonly MessageWithParts[]): VisibleMessage[] {
   return messages
     .filter((message) => !isHiddenHistoryMessage(message))

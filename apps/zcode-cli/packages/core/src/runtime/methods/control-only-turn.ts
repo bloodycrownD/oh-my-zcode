@@ -66,6 +66,7 @@ export async function emitControlOnlyUserTurn(
   this.messageHistory.addUser(
     buildUserContentFromTurn(options.historyText, []),
     realUserRuntimeMetadata(),
+    messageId,
   );
   await options.persistMessage();
   // 不进入 executeTurn 的入口过去只有 transcript 落库，live ProductProjection 收不到

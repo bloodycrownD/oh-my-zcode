@@ -1,8 +1,8 @@
 ---
-date: 2026-12-19 02:30
-title: 程序化上下文压缩取代 magic-context：一次完成、beta 分支开发
-keywords: 上下文压缩, magic-context 移除, ctx_memory, 压缩阈值, 初始阈值, History, 子代理, 工作流, beta
-abstract: 用户决定移除 magic-context（含 ctx_memory、/ctx、设置面板、记忆管理页）并替换为纯程序化压缩：两个 token 阈值（压缩阈值、初始阈值），超压缩阈值先裁剪工具调用输入输出，仍超初始阈值再按完整回合截掉最早的旧消息，并在相应位置插入提示调用 History 恢复；保护最近若干轮不裁；子代理与工作流子运行时必须同样生效；不要多策略并存，一次完成，在 beta/context-compression 分支开发。三个只读探索代理已返回完整清单（钩子在 turn-loop 的单一转换口；代理侧与界面侧共三百余文件受影响；旧历史 9,522 条带 §N§ 标签；workflow actor 禁用 History）。spec 落盘 docs/iterations/context-compression/spec.md，待用户确认。
+date: 2026-12-20 12:00
+title: 程序化上下文压缩取代 magic-context：五级流程与 AGENT 总结
+keywords: 上下文压缩, magic-context 移除, AGENT 总结, 压缩阈值, 初始阈值, 保护区消息数, History 路径, 子代理, 工作流, beta
+abstract: 上下文压缩已从移除 magic-context 演进到程序化两级压缩并多轮修订。2026-12-20 用户拍板五级流程：步骤1 工具字段截断+移除保护区外 reasoning；步骤2 成对移除保护区外工具调用/结果并合成 user 占位；步骤3 旧 user/assistant 文本按 1500 字符截断并附 History 路径；步骤4 新增可开关 AGENT 总结（默认聚合 10k token、无工具模型请求、可复用 git 41aff443^ 的摘要请求骨架），到达基线即停；步骤5 消息截断无条件兜底（无开关），保护区边缘接受略超。该需求为独立迭代，spec 落盘 docs/iterations/context-compression-v2/spec.md（前置 docs/iterations/context-compression/spec.md 保持原样），待用户确认。
 ---
 
 user:
@@ -87,4 +87,16 @@ user:（逐条拍板）保护区可配置且有 UI；初始阈值默认 30%、�
 
 assistant:
 阶段三实现完成并真机验收通过（beta/context-compression，提交 16c61c8f、41aff443、c41562fa、6243f67f、51d58718）。复用上游微压缩骨架：第一级 = 截断到上限并覆盖输入、按回合保护、写回运行历史；第二级 = 请求侧截掉最早回合、不写回；摘要式压缩路径整删；/compact = 手动触发 + 时间线分隔行；提示过长恢复 = 两次程序化重试。设置来源为桌面设置经运行时偏好链路（config.json 域未做）；用量面板只显示阈值、未显示压缩状态。隔离桌面实例验证：设置页读写与非法值拦截、6000 字符工具输出在 /compact 后被截短（模型如实回答只看到开头）、压缩后可继续对话。
+
+user:
+继续优化压缩流程：步骤1 工具压缩同时移除保护区外 reasoning；步骤2 不足 10% 则移除保护区外全部工具调用及结果并用 user 消息占位；步骤3 对保护区外 user/assistant 文本用 1500 字截断并附 History 路径；步骤4 增加 AGENT 总结开关与聚合 token 配置（如 10k 一批循环总结），截断保留为兜底且兜底不能有开关。
+
+assistant:
+确认新流程为五级递进：步骤1 工具截断+保护区外 reasoning 整块移除；步骤2 成对移除保护区外工具调用/结果并合成 user 占位；步骤3 旧 user/assistant 文本截到 1500 字符、附 History 路径、从老到新循环到基线；步骤4 可开关 AGENT 总结（默认关闭/聚合 10k、无工具模型请求、复用 git 41aff443^ 摘要请求骨架并裁剪）；步骤5 消息截断始终作为无开关兜底。2026-12-20 按 spec-generate 流程并行派 3 个只读探索代理，确认：现有配置 strict schema、运行条目缺 messageId、保护区两处口径不一致、CompactBoundary 可复用 `summarySource: "model"`。用户指出这是独立需求、不要合并进旧 spec；已将前置 docs/iterations/context-compression/spec.md 恢复原样，独立 spec 落盘 docs/iterations/context-compression-v2/spec.md，待用户确认。
+
+user:
+稍等，更改压缩流程是否同时对子agent/工作流生效？我们之前出好几次对子代理不生效的问题了
+
+assistant:
+已核对当前代码：五级流程放在 core 共享入口（microcompactIfNeeded / runProgrammaticCompaction）会覆盖所有 taskType；Agent 子代理经 resolveChildContextCompression 复制父 contextCompression（新平铺字段随 spread 继承，84d0cb08 修复仍在）；工作流 child 从 deps.runtimeConfig 展开继承，协议 strict schema/startup inherit 透传；但摘要模型必须经 createRuntimeModel 构造以保留子运行时 modelSelection 与动态工作流 actor 的 modelRequestAdmission，无 History 的 actor 走无 History/无路径文案。已把「子代理与工作流生效范围（强制）」、Step 23、T-V13（真实子运行时触发五级流程测试）补进 docs/iterations/context-compression-v2/spec.md。
 

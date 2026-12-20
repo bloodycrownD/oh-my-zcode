@@ -14,7 +14,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { MicrocompactStrategy, MicrocompactTrigger } = await import("@zcode/contracts");
+const { MicrocompactStrategy, MicrocompactTrigger, CompactTrigger, CompactPhase, CompactReason } =
+  await import("@zcode/contracts");
 const { maybeLocalMicrocompactMessages } = await import("../src/compact/microcompact.js");
 const { truncateToolCallInput } = await import("../src/compact/microcompact.js");
 const {
@@ -39,6 +40,25 @@ const { applyRequestSideContextCompression } =
 const { resolveReactiveProgrammaticAttempt } = await import("../src/runtime/methods/compact.js");
 const { runProgrammaticCompaction } =
   await import("../src/runtime/methods/programmatic-compaction.js");
+const { resolveProtectedEntryStartIndex } = await import("../src/compact/protected-zone.js");
+const {
+  removeOldToolEntries,
+  OLD_TOOLS_REMOVED_NOTICE,
+  OLD_TOOLS_REMOVED_NOTICE_WITHOUT_HISTORY,
+} = await import("../src/compact/remove-old-tools.js");
+const {
+  truncateMessageText,
+  MESSAGE_TEXT_TRUNCATION_MARK,
+} = await import("../src/compact/truncate-old-text.js");
+const { runAgentSummary, planAgentSummaryBatches, collectAgentSummaryCandidates } = await import(
+  "../src/runtime/methods/agent-summary.js"
+);
+const { resolveHistoryMessagePaths } = await import(
+  "../src/session-context/history-message-path.js"
+);
+const { runCompactionPipeline } = await import(
+  "../src/runtime/methods/compaction-pipeline.js"
+);
 
 const CAP = 200;
 const BIG = "x".repeat(5_000);
@@ -687,17 +707,26 @@ test("T-C16 提示过长恢复：第一次只强制第一级，第二次把保�
   assert.equal(outcome.droppedTurnCount, 4, "第二次恢复：保护区外的 4 个回合全部截掉");
 });
 
-test("手动触发：占用超初始阈值时第二级立即写回运行历史（无会话存储时不落边界）", async () => {
-  const entries = runtimeTurns(9);
+test("手动触发：占用超初始阈值且前三级无法降到初始阈值时兜底截断并写回运行历史", async () => {
+  // 工具内容与文本都在单级上限内，步骤 1–3 无改动，必须由步骤 5 兜底截断。
+  const entries = [
+    { kind: "attachment", content: "系统前缀", metadata: { source: "context_prefix" } },
+  ];
+  for (let turn = 1; turn <= 9; turn += 1) {
+    entries.push(
+      createRuntimeUserEntry(`问题 ${turn}`, realUserRuntimeMetadata()),
+      createRuntimeAssistantEntry("a".repeat(1_200)),
+    );
+  }
   const runtime = compactionRuntime({ protectedMessages: 6 }, entries);
   const result = await runProgrammaticCompaction(runtime, {
     events: runtime.events,
     forcedTrigger: "manual",
-    model: { properties: { contextWindow: 20_000 } },
+    model: { properties: { contextWindow: 8_000 } },
     traceContext: { traceId: "t", turnId: "u" },
   });
   assert.equal(result.applied, true);
-  assert.ok(result.droppedTurnCount >= 6, `实际截掉 ${result.droppedTurnCount} 个回合`);
+  assert.ok(result.droppedTurnCount > 0, `实际截掉 ${result.droppedTurnCount} 个回合`);
   assert.match(result.displayText, /截掉最早/);
   const history = runtime.messageHistory.entries;
   assert.equal(history[0].content, "系统前缀", "上下文前缀保留");
@@ -815,12 +844,17 @@ test("有会话存储时按持久化消息选保留段、落边界，并按冷�
     const question = `第 ${turn} 回合`;
     const answer = "答".repeat(1_500);
     persisted.push(mk(turn * 2, "user", question), mk(turn * 2 + 1, "assistant", answer));
+    // 短于单字段上限的纯文本回合：步骤 1–3 不截文本，占用仍超初始阈值，走步骤 5 兜底。
     entries.push(
-      createRuntimeUserEntry(question, realUserRuntimeMetadata()),
-      createRuntimeAssistantEntry("", [
-        { id: `t_${turn}`, name: "Bash", input: { content: "ok" } },
-      ]),
-      createRuntimeToolResultEntry(`t_${turn}`, "Bash", answer, false),
+      createRuntimeUserEntry(question, realUserRuntimeMetadata(), id(`msg_${turn * 2}`)),
+      createRuntimeAssistantEntry(
+        answer,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        id(`msg_${turn * 2 + 1}`),
+      ),
     );
   }
   const runtime = compactionRuntime({ protectedMessages: 6 }, []);
@@ -1132,10 +1166,14 @@ test("子代理运行时继承父会话的压缩配置：阈值按用户设置�
       compressThreshold: { value: 30, unit: "percent" },
       baselineThreshold: { value: 10, unit: "percent" },
       protectedMessages: 20,
+      agentSummaryEnabled: true,
+      agentSummaryAggregateTokens: 5_000,
     },
   };
   const child = resolveChildContextCompression(parent);
   assert.deepEqual(child, parent.contextCompression);
+  assert.equal(child.agentSummaryEnabled, true);
+  assert.equal(child.agentSummaryAggregateTokens, 5_000);
   // 独立副本：子运行时解析配置不会改写父会话的配置对象。
   assert.notEqual(child, parent.contextCompression);
   assert.notEqual(child.compressThreshold, parent.contextCompression.compressThreshold);
@@ -1149,4 +1187,964 @@ test("子代理运行时继承父会话的压缩配置：阈值按用户设置�
   );
   // 父会话没有配置项时子代理也不带，沿用默认值。
   assert.equal(resolveChildContextCompression({}), undefined);
+});
+
+// ┈┈ 五级流水线（步骤 1–4 与统一保护区）┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+test("统一保护区：只计原始对话消息，附件与合成消息跳过，跨区工具组整体保护", () => {
+  const entries = [
+    { kind: "attachment", content: "prefix", metadata: { source: "context_prefix" } },
+    createRuntimeUserEntry("u1", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry("", [{ id: "c1", name: "Read", input: {} }]),
+    createRuntimeToolResultEntry("c1", "Read", "ok", false),
+    createRuntimeUserEntry("summary", { source: "legacy_synthetic" }),
+    createRuntimeUserEntry("u2", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry("", [{ id: "c2", name: "Read", input: {} }]),
+    createRuntimeToolResultEntry("c2", "Read", "ok", false),
+  ];
+  // 可计数下标：1,2,3,5,6,7；最近 2 条从 assistant c2 开始。
+  assert.equal(resolveProtectedEntryStartIndex(entries, 2), 6);
+  // 最近 1 条只包含 tool 结果，向前扩展到同一工具组的 assistant。
+  assert.equal(resolveProtectedEntryStartIndex(entries, 1), 6);
+  assert.equal(resolveProtectedEntryStartIndex(entries, 0), entries.length);
+});
+
+test("步骤1：保护区外 reasoning 整块移除、保护区内保留；工具输入与结果同时截断并可清掉空 assistant", () => {
+  const entries = [
+    createRuntimeUserEntry("第一问", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry(
+      "答案一",
+      [{ id: "t1", name: "Read", input: { content: BIG } }],
+      [{ type: "reasoning", text: "secret", providerOptions: { p: { k: 1 } } }],
+    ),
+    createRuntimeToolResultEntry("t1", "Read", BIG, false),
+    createRuntimeUserEntry("第二问", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry(
+      "答案二",
+      undefined,
+      [{ type: "reasoning", text: "keep", providerOptions: { p: { k: 2 } } }],
+    ),
+  ];
+  const result = maybeLocalMicrocompactRuntimeEntries({
+    config: {
+      enabled: true,
+      force: true,
+      forcedTrigger: "manual",
+      fieldCapChars: CAP,
+      protectedMessages: 2,
+      minTokenSavings: 1,
+    },
+    entries,
+  });
+  assert.ok(result.payload, "reasoning 移除或工具截断应产生边界");
+  assert.equal(result.payload.clearedMessageCount, 1);
+  const assistant1 = result.entries[1];
+  assert.equal(Array.isArray(assistant1.message.content), true);
+  assert.equal(
+    assistant1.message.content.some((block) => block.type === "reasoning"),
+    false,
+    "保护区外 reasoning 被移除",
+  );
+  assert.equal(assistant1.message.toolCalls[0].input.content.length < BIG.length + CAP, true);
+  assert.ok(assistant1.message.toolCalls[0].input.content.includes("已截断"));
+  assert.ok(result.entries[2].message.content.length < BIG.length, "对应工具结果也截断");
+  const assistant2 = result.entries[4];
+  assert.equal(
+    assistant2.message.content.some((block) => block.type === "reasoning"),
+    true,
+    "保护区内 reasoning 原样保留",
+  );
+
+  // 只有 reasoning 的旧 assistant 被移除后不能留下空消息；只有 reasoning 也算有节省可应用。
+  const reasoningOnly = [
+    createRuntimeUserEntry("旧问", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry(
+      "",
+      undefined,
+      [{ type: "reasoning", text: "old reasoning" }],
+    ),
+    createRuntimeUserEntry("新问", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry("新答"),
+  ];
+  const onlyReasoning = maybeLocalMicrocompactRuntimeEntries({
+    config: {
+      enabled: true,
+      force: true,
+      forcedTrigger: "manual",
+      fieldCapChars: CAP,
+      protectedMessages: 2,
+      minTokenSavings: 1,
+    },
+    entries: reasoningOnly,
+  });
+  assert.ok(onlyReasoning.payload);
+  assert.equal(onlyReasoning.entries.length, 3, "空 assistant 被移除");
+  assert.equal(onlyReasoning.payload.clearedMessageCount, 0);
+});
+
+test("步骤2：成对移除旧工具调用/结果并插入一条占位，保护区与跨区工具组保留且幂等", () => {
+  const entries = [
+    { kind: "attachment", content: "prefix", metadata: { source: "context_prefix" } },
+    createRuntimeUserEntry("u1", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry("", [{ id: "c1", name: "Read", input: { p: 1 } }]),
+    createRuntimeToolResultEntry("c1", "Read", "结果一", false),
+    createRuntimeUserEntry("u2", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry("", [{ id: "c2", name: "Read", input: { p: 2 } }]),
+    createRuntimeToolResultEntry("c2", "Read", "结果二", false),
+  ];
+  const removed = removeOldToolEntries({ entries, protectedMessages: 2, hasHistoryTool: true });
+  assert.equal(removed.changed, true);
+  assert.equal(removed.removedToolCallCount, 1);
+  assert.equal(
+    removed.entries.some(
+      (entry) => entry.message?.role === "assistant" && entry.message.toolCalls?.some((c) => c.id === "c1"),
+    ),
+    false,
+  );
+  assert.equal(
+    removed.entries.some((entry) => entry.message?.role === "tool" && entry.message.toolCallId === "c1"),
+    false,
+  );
+  const placeholders = removed.entries.filter(
+    (entry) => entry.kind === "attachment" && entry.metadata?.source === "context_compression",
+  );
+  assert.equal(placeholders.length, 1);
+  assert.equal(placeholders[0].content, OLD_TOOLS_REMOVED_NOTICE);
+  assert.ok(removed.entries.some((entry) => entry.message?.toolCalls?.some((c) => c.id === "c2")));
+  assert.ok(
+    removed.entries.some((entry) => entry.message?.role === "tool" && entry.message.toolCallId === "c2"),
+  );
+
+  const noHistory = removeOldToolEntries({ entries, protectedMessages: 2, hasHistoryTool: false });
+  assert.ok(
+    noHistory.entries.some(
+      (entry) => entry.kind === "attachment" && entry.content === OLD_TOOLS_REMOVED_NOTICE_WITHOUT_HISTORY,
+    ),
+  );
+
+  // 保护区只落在工具结果上时向前扩展到 assistant，整组保留。
+  const crossing = removeOldToolEntries({ entries, protectedMessages: 1, hasHistoryTool: true });
+  assert.ok(crossing.entries.some((entry) => entry.message?.toolCalls?.some((c) => c.id === "c2")));
+  assert.ok(
+    crossing.entries.some((entry) => entry.message?.role === "tool" && entry.message.toolCallId === "c2"),
+  );
+
+  const again = removeOldToolEntries({
+    entries: removed.entries,
+    protectedMessages: 2,
+    hasHistoryTool: true,
+  });
+  assert.equal(again.changed, false);
+  assert.equal(again.entries.length, removed.entries.length);
+  assert.equal(
+    again.entries.filter(
+      (entry) => entry.kind === "attachment" && entry.metadata?.source === "context_compression",
+    ).length,
+    1,
+    "幂等：不重复插入占位",
+  );
+});
+
+test("步骤3：单条文本截断保留非文本块与顺序，标记含原长与 History 路径，且幂等", () => {
+  const entry = createRuntimeUserEntry(
+    [
+      { type: "text", text: "a".repeat(300) },
+      { type: "image", data: "data:image/png;base64,xxx" },
+      { type: "text", text: "tail" },
+    ],
+    realUserRuntimeMetadata(),
+  );
+  const truncated = truncateMessageText({
+    entry,
+    capChars: 100,
+    hasHistoryTool: true,
+    historyPath: "/sessions/s/messages/0001.user.md",
+  });
+  assert.equal(truncated.changed, true);
+  assert.equal(truncated.originalLength, 304);
+  const blocks = truncated.entry.message.content;
+  assert.equal(blocks.length, 2, "文本合并为一个块，非文本块保留");
+  assert.equal(blocks[0].type, "text");
+  assert.ok(blocks[0].text.startsWith("a".repeat(100)));
+  assert.ok(blocks[0].text.includes(MESSAGE_TEXT_TRUNCATION_MARK));
+  assert.ok(blocks[0].text.includes("原长 304 字符"));
+  assert.ok(blocks[0].text.includes("/sessions/s/messages/0001.user.md"));
+  assert.equal(blocks[1].type, "image");
+  assert.equal(blocks[1].data, "data:image/png;base64,xxx");
+
+  const again = truncateMessageText({
+    entry: truncated.entry,
+    capChars: 100,
+    hasHistoryTool: true,
+    historyPath: "/sessions/s/messages/0001.user.md",
+  });
+  assert.equal(again.changed, false);
+
+  const withoutHistory = truncateMessageText({
+    entry: createRuntimeUserEntry("x".repeat(300), realUserRuntimeMetadata()),
+    capChars: 50,
+    hasHistoryTool: false,
+  });
+  assert.equal(withoutHistory.changed, true);
+  assert.ok(withoutHistory.entry.message.content.includes("更多内容不在上下文中"));
+});
+
+test("流水线步骤3：从最早到最新逐条截断，达到初始阈值后不再动较新消息", async () => {
+  const entries = [
+    createRuntimeUserEntry("x".repeat(500), realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry("x".repeat(500)),
+    createRuntimeUserEntry("u2", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry("a2"),
+  ];
+  const runtime = compactionRuntime({ protectedMessages: 2, fieldCapChars: 200 }, entries);
+  const result = await runProgrammaticCompaction(runtime, {
+    events: runtime.events,
+    forcedTrigger: "manual",
+    // 窗口 1,000：压缩阈值 650、初始阈值 300；初始估算约 336。
+    model: { properties: { contextWindow: 1_000 } },
+    traceContext: { traceId: "t", turnId: "u" },
+  });
+  assert.equal(result.applied, true);
+  assert.equal(result.textTruncatedCount, 1, "截断最早一条后已降到初始阈值，不再动下一条");
+  assert.match(result.displayText, /截断 1 条旧消息文本/);
+  const history = runtime.messageHistory.entries;
+  assert.ok(history[0].message.content.includes(MESSAGE_TEXT_TRUNCATION_MARK));
+  assert.equal(history[1].message.content, "x".repeat(500), "较新的 assistant 未动");
+  assert.equal(history[2].message.content, "u2", "保护区内未动");
+  assert.equal(history[3].message.content, "a2");
+});
+
+test("自动路径闲置触发只做步骤 1，不执行步骤 2 的工具记录移除", async () => {
+  const entries = [
+    createRuntimeUserEntry("u1", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry("", [{ id: "c1", name: "Read", input: { content: BIG } }]),
+    createRuntimeToolResultEntry("c1", "Read", BIG, false),
+    createRuntimeUserEntry("u2", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry("done"),
+  ];
+  const runtime = compactionRuntime({ protectedMessages: 2, fieldCapChars: CAP }, entries);
+  runtime.lastAssistantCompletedAtMs = Date.now() - 61 * 60_000;
+  const events = [];
+  const context = {
+    events,
+    turnTraceContext: { traceId: "t", turnId: "u" },
+    model: { properties: { contextWindow: 1_000, supportsMidConversationSystem: false } },
+    modelStepIndex: 0,
+    phase: "mid_turn",
+    turnRequestState: { entries: runtime.messageHistory.entries, outputTokenContinuationCount: 0 },
+  };
+  const applied = await microcompactIfNeeded.call(
+    runtime,
+    { traceId: "t", turnId: "u" },
+    events,
+    undefined,
+    context,
+  );
+  assert.equal(applied, true);
+  const history = runtime.messageHistory.entries;
+  assert.ok(
+    history.some((entry) => entry.message?.toolCalls?.some((call) => call.id === "c1")),
+    "闲置触发不执行步骤 2",
+  );
+  assert.ok(history.some((entry) => entry.message?.role === "tool" && entry.message.toolCallId === "c1"));
+  assert.ok(
+    history.find((entry) => entry.message?.role === "tool").message.content.length < BIG.length,
+    "步骤 1 已截断工具结果",
+  );
+});
+
+test("History 消息路径 helper 按活跃分支可见序号生成 canonical 路径", async () => {
+  const now = Date.now();
+  const sessionId = "sess_path";
+  const mk = (index, role, text) => ({
+    info: {
+      id: `msg_${index}`,
+      sessionID: sessionId,
+      role,
+      time: { created: now + index },
+    },
+    parts: [{ id: `p_${index}`, sessionID: sessionId, messageID: `msg_${index}`, type: "text", text }],
+  });
+  const persisted = [mk(1, "user", "问题"), mk(2, "assistant", "回答")];
+  const paths = await resolveHistoryMessagePaths({
+    sessionStore: {
+      listSessions: async () => [{ id: sessionId, time: { updated: now } }],
+      messages: async () => persisted,
+    },
+    sessionId,
+    messageIds: ["msg_1", "msg_2"],
+  });
+  assert.equal(paths.get("msg_1"), `/sessions/${sessionId}/messages/0001.user.md`);
+  assert.equal(paths.get("msg_2"), `/sessions/${sessionId}/messages/0002.assistant.md`);
+
+  // 带 revert 的会话没有稳定活跃分支，返回无路径变体。
+  const reverted = await resolveHistoryMessagePaths({
+    sessionStore: {
+      listSessions: async () => [
+        { id: sessionId, time: { updated: now }, revert: { messageID: "msg_2" } },
+      ],
+      messages: async () => persisted,
+    },
+    sessionId,
+    messageIds: ["msg_1", "msg_2"],
+  });
+  assert.equal(reverted.size, 0);
+  // 会话不在树中时静默返回空映射。
+  const missing = await resolveHistoryMessagePaths({
+    sessionStore: {
+      listSessions: async () => [],
+      messages: async () => persisted,
+    },
+    sessionId,
+    messageIds: ["msg_1"],
+  });
+  assert.equal(missing.size, 0);
+});
+
+test("步骤4 批次规划：贪心装满，单条超限也独立成批", () => {
+  const candidates = [
+    { index: 0, role: "user", text: "a", tokens: 6_000 },
+    { index: 1, role: "assistant", text: "b", tokens: 4_000 },
+    { index: 2, role: "user", text: "c", tokens: 12_000 },
+    { index: 3, role: "assistant", text: "d", tokens: 1_000 },
+  ];
+  const batches = planAgentSummaryBatches(candidates, 10_000);
+  assert.deepEqual(
+    batches.map((batch) => batch.candidates.map((candidate) => candidate.index)),
+    [[0, 1], [2], [3]],
+  );
+});
+
+test("步骤4 候选 token 按 usage 校准 scale 折算，且不叠加固定开销", () => {
+  const entries = [
+    createRuntimeUserEntry("a".repeat(300), realUserRuntimeMetadata(), "m1"),
+    createRuntimeUserEntry("b".repeat(300), realUserRuntimeMetadata(), "m2"),
+  ];
+  const raw = collectAgentSummaryCandidates(entries, 0);
+  assert.equal(raw.length, 2);
+  assert.equal(raw[0].tokens, 100);
+  const calibrated = collectAgentSummaryCandidates(entries, 0, {
+    scale: 2,
+    fixedLocalTokens: 500,
+  });
+  assert.deepEqual(
+    calibrated.map((candidate) => candidate.tokens),
+    [200, 200],
+  );
+  assert.equal(
+    planAgentSummaryBatches(raw, 250).length,
+    1,
+    "未校准时两条 100 token 可合并一批",
+  );
+  assert.equal(
+    planAgentSummaryBatches(calibrated, 250).length,
+    2,
+    "校准后每条 200 token，必须拆成两批",
+  );
+});
+
+async function priorSummaryFixture(withNewMessages = true) {
+  const now = Date.now();
+  const sessionId = "sess_summary_repeat";
+  const summaryMessage = {
+    info: {
+      id: "msg_s",
+      sessionID: sessionId,
+      role: "user",
+      time: { created: now },
+      semantics: {
+        origin: "agent_runtime",
+        kind: "compact_summary",
+        uiVisibility: "hidden",
+        providerVisibility: "visible",
+        transcriptVisibility: "hidden",
+      },
+    },
+    parts: [
+      {
+        id: "prt_s_text",
+        sessionID: sessionId,
+        messageID: "msg_s",
+        type: "text",
+        text: "旧摘要内容",
+        synthetic: true,
+      },
+      {
+        id: "prt_s_cmp",
+        sessionID: sessionId,
+        messageID: "msg_s",
+        type: "compaction",
+      },
+    ],
+  };
+  const mk = (id, role, text, created) => ({
+    info: { id, sessionID: sessionId, role, time: { created } },
+    parts: [{ id: `prt_${id}`, sessionID: sessionId, messageID: id, type: "text", text }],
+  });
+  const persisted = withNewMessages
+    ? [
+        summaryMessage,
+        mk("msg_3", "user", "新问题", now + 1),
+        mk("msg_4", "assistant", "新回答", now + 2),
+        mk("msg_5", "user", "最近问题", now + 3),
+      ]
+    : [summaryMessage, mk("msg_5", "user", "最近问题", now + 1)];
+
+  const { MessageHistoryImpl } = await import("../src/agent/message-history.js");
+  const { hydrateMessageHistoryFromSession } = await import(
+    "../src/agent/session-history-hydrator.js"
+  );
+  const history = new MessageHistoryImpl();
+  await hydrateMessageHistoryFromSession({
+    artifactStore: undefined,
+    history,
+    messages: persisted,
+  });
+  const runtime = compactionRuntime({ protectedMessages: 1 }, []);
+  runtime.messageHistory = history;
+  runtime.sessionId = sessionId;
+  runtime.sessionStore = {
+    getSession: async () => ({ id: sessionId, revert: undefined }),
+    messages: async () => [...persisted],
+    removeMessage: async ({ messageID }) => {
+      const index = persisted.findIndex((message) => message.info.id === messageID);
+      if (index >= 0) persisted.splice(index, 1);
+    },
+    persistMessage: async (message) => {
+      persisted.push({ info: message, parts: [] });
+    },
+    persistPart: async (part) => {
+      persisted.find((message) => message.info.id === part.messageID)?.parts.push(part);
+    },
+  };
+  runtime.artifactStore = undefined;
+  runtime.readFileState = { clear() {} };
+  runtime.clearDeferredHistoryHydration = () => {};
+  runtime.persistMessage = runtime.sessionStore.persistMessage;
+  runtime.persistPart = runtime.sessionStore.persistPart;
+  runtime.getTools = () => [{ name: "History" }];
+  runtime.getSessionModelSelection = () => ({ providerId: "p", modelId: "m" });
+  runtime.config = { ...runtime.config, agentName: "test-agent", taskType: "interactive" };
+  const requested = [];
+  const summaryModel = {
+    providerId: "p",
+    modelId: "m",
+    properties: { contextWindow: 100_000, supportsMidConversationSystem: false },
+    options: {},
+    optionSpecs: {},
+    generateText: async (request) => {
+      requested.push(request);
+      return {
+        finishReason: "stop",
+        text: "新摘要正文",
+        usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+      };
+    },
+    streamText: () => {
+      throw new Error("stream unavailable");
+    },
+  };
+  return { runtime, persisted, history, requested, summaryModel, sessionId };
+}
+
+test("步骤4 二次总结：旧摘要作为 prior_summary 与新消息合并进新摘要并替换旧边界", async () => {
+  const { runtime, persisted, history, requested, summaryModel } = await priorSummaryFixture();
+  const summaryEntry = history
+    .borrowReadOnlyRuntimeEntries()
+    .find((entry) => entry.metadata?.source === "compact_summary");
+  assert.ok(summaryEntry, "水合后的摘要消息带 compact_summary 来源标记");
+  const events = [];
+  const outcome = await runAgentSummary(runtime, {
+    entries: history.borrowReadOnlyRuntimeEntries(),
+    events,
+    model: { properties: { contextWindow: 100_000 } },
+    tools: [{ name: "History" }],
+    protectedMessages: 1,
+    baselineTokens: 80,
+    preTokenCount: 300,
+    aggregateTokens: 50_000,
+    trigger: CompactTrigger.Manual,
+    phase: CompactPhase.StandaloneTurn,
+    compactReason: CompactReason.UserRequested,
+    traceContext: { traceId: "t", turnId: "u" },
+    summaryModel,
+  });
+  assert.equal(outcome.status, "applied");
+  assert.equal(outcome.batchesPlanned, 1);
+  assert.equal(outcome.summarizedMessageCount, 3, "旧摘要 + 两条新原始消息");
+  assert.equal(requested.length, 1);
+  const content = String(requested[0].messages[1].content);
+  assert.ok(content.includes("kind=prior_summary"), "旧摘要带 prior_summary 标记");
+  assert.ok(content.includes("旧摘要内容"), "旧摘要进入新一轮总结请求");
+  assert.ok(content.includes("新问题") && content.includes("新回答"), "新原始消息同批进入");
+  assert.equal(content.split("旧摘要内容").length - 1, 1, "旧摘要只出现一次，不重复总结");
+  const boundaryMessage = persisted.find((message) => message.info.id === outcome.summaryMessageId);
+  const compactionPart = boundaryMessage.parts.find((part) => part.type === "compaction");
+  assert.equal(compactionPart.compactBoundary.lastSummarizedMessageId, "msg_4");
+  assert.equal(compactionPart.compactBoundary.preservedSegment.headMessageId, "msg_5");
+  assert.equal(compactionPart.compactBoundary.preservedSegment.tailMessageId, "msg_5");
+  const afterEntries = runtime.messageHistory.borrowReadOnlyRuntimeEntries();
+  assert.ok(
+    afterEntries.some(
+      (entry) =>
+        entry.metadata?.source === "compact_summary" &&
+        String(entry.message?.content ?? "").includes("新摘要正文"),
+    ),
+    "新摘要成为唯一活跃摘要",
+  );
+  assert.ok(
+    !afterEntries.some((entry) => String(entry.message?.content ?? "").includes("旧摘要内容")),
+    "旧摘要消息被新边界替换，不留下死摘要",
+  );
+  assert.ok(afterEntries.some((entry) => entry.sourceMessageId === "msg_5"));
+});
+
+test("步骤4 二次总结：旧摘要单批达到基线时保留全部活跃原始消息", async () => {
+  const { runtime, persisted, history, requested, summaryModel } = await priorSummaryFixture();
+  const outcome = await runAgentSummary(runtime, {
+    entries: history.borrowReadOnlyRuntimeEntries(),
+    events: [],
+    model: { properties: { contextWindow: 100_000 } },
+    tools: [{ name: "History" }],
+    protectedMessages: 1,
+    baselineTokens: 80,
+    preTokenCount: 300,
+    aggregateTokens: 5,
+    trigger: CompactTrigger.Manual,
+    phase: CompactPhase.StandaloneTurn,
+    compactReason: CompactReason.UserRequested,
+    traceContext: { traceId: "t", turnId: "u" },
+    summaryModel,
+  });
+  assert.equal(outcome.status, "applied");
+  assert.equal(outcome.batchesProcessed, 1);
+  assert.equal(outcome.summarizedMessageCount, 1, "只处理旧摘要一批");
+  assert.equal(requested.length, 1);
+  const boundaryMessage = persisted.find((message) => message.info.id === outcome.summaryMessageId);
+  const compactionPart = boundaryMessage.parts.find((part) => part.type === "compaction");
+  assert.equal(compactionPart.compactBoundary.lastSummarizedMessageId, undefined);
+  assert.equal(compactionPart.compactBoundary.preservedSegment.headMessageId, "msg_3");
+  assert.equal(compactionPart.compactBoundary.preservedSegment.tailMessageId, "msg_5");
+  const afterEntries = runtime.messageHistory.borrowReadOnlyRuntimeEntries();
+  assert.ok(afterEntries.some((entry) => entry.sourceMessageId === "msg_3"));
+  assert.ok(afterEntries.some((entry) => entry.sourceMessageId === "msg_4"));
+  assert.ok(afterEntries.some((entry) => entry.sourceMessageId === "msg_5"));
+  assert.ok(!afterEntries.some((entry) => String(entry.message?.content ?? "").includes("旧摘要内容")));
+});
+
+test("步骤4：只有旧摘要而没有新的原始候选时跳过，不重复生成摘要", async () => {
+  const { runtime, persisted, history, requested, summaryModel } =
+    await priorSummaryFixture(false);
+  const outcome = await runAgentSummary(runtime, {
+    entries: history.borrowReadOnlyRuntimeEntries(),
+    events: [],
+    model: { properties: { contextWindow: 100_000 } },
+    tools: [{ name: "History" }],
+    protectedMessages: 1,
+    baselineTokens: 80,
+    preTokenCount: 300,
+    aggregateTokens: 50_000,
+    trigger: CompactTrigger.Manual,
+    phase: CompactPhase.StandaloneTurn,
+    compactReason: CompactReason.UserRequested,
+    traceContext: { traceId: "t", turnId: "u" },
+    summaryModel,
+  });
+  assert.equal(outcome.status, "skipped");
+  assert.equal(outcome.reason, "no_new_candidates");
+  assert.equal(requested.length, 0, "不发起模型请求");
+  assert.equal(persisted.length, 2, "不落新摘要边界");
+});
+
+async function summaryFixture() {
+  const now = Date.now();
+  const sessionId = "sess_summary";
+  const mk = (index, role, text) => ({
+    info: {
+      id: `msg_${index}`,
+      sessionID: sessionId,
+      role,
+      time: { created: now + index },
+    },
+    parts: [
+      { id: `prt_${index}`, sessionID: sessionId, messageID: `msg_${index}`, type: "text", text },
+    ],
+  });
+  const persisted = [
+    mk(1, "user", "第一问 " + "x".repeat(400)),
+    mk(2, "assistant", "第一答 " + "x".repeat(400)),
+    mk(3, "user", "第二问"),
+    mk(4, "assistant", "第二答"),
+  ];
+  const entries = [
+    createRuntimeUserEntry("第一问 " + "x".repeat(400), realUserRuntimeMetadata(), "msg_1"),
+    createRuntimeAssistantEntry(
+      "第一答 " + "x".repeat(400),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "msg_2",
+    ),
+    createRuntimeUserEntry("第二问", realUserRuntimeMetadata(), "msg_3"),
+    createRuntimeAssistantEntry("第二答", undefined, undefined, undefined, undefined, "msg_4"),
+  ];
+  const runtime = compactionRuntime({ protectedMessages: 2 }, []);
+  const { MessageHistoryImpl } = await import("../src/agent/message-history.js");
+  const impl = new MessageHistoryImpl();
+  impl.addEntries(entries);
+  runtime.messageHistory = impl;
+  runtime.sessionId = sessionId;
+  runtime.sessionStore = {
+    getSession: async () => ({ id: sessionId, revert: undefined }),
+    messages: async () => [...persisted],
+    removeMessage: async ({ messageID }) => {
+      const index = persisted.findIndex((message) => message.info.id === messageID);
+      if (index >= 0) persisted.splice(index, 1);
+    },
+    persistMessage: async (message) => {
+      persisted.push({ info: message, parts: [] });
+    },
+    persistPart: async (part) => {
+      persisted.find((message) => message.info.id === part.messageID)?.parts.push(part);
+    },
+  };
+  runtime.artifactStore = undefined;
+  runtime.readFileState = { clear() {} };
+  runtime.clearDeferredHistoryHydration = () => {};
+  runtime.persistMessage = runtime.sessionStore.persistMessage;
+  runtime.persistPart = runtime.sessionStore.persistPart;
+  runtime.getTools = () => [{ name: "History" }];
+  runtime.getSessionModelSelection = () => ({ providerId: "p", modelId: "m" });
+  runtime.config = {
+    ...runtime.config,
+    agentName: "test-agent",
+    taskType: "interactive",
+  };
+  const requested = [];
+  const summaryModel = {
+    providerId: "p",
+    modelId: "m",
+    properties: { contextWindow: 100_000, supportsMidConversationSystem: false },
+    options: {},
+    optionSpecs: {},
+    generateText: async (request) => {
+      requested.push(request);
+      return {
+        finishReason: "stop",
+        text: "摘要正文",
+        usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+      };
+    },
+    streamText: () => {
+      throw new Error("stream unavailable");
+    },
+  };
+  return { runtime, persisted, entries, requested, summaryModel, sessionId };
+}
+
+test("步骤4 AGENT 总结：分批调模型、持久化 model 摘要边界并保留未总结段", async () => {
+  const { runtime, persisted, entries, requested, summaryModel } = await summaryFixture();
+  const events = [];
+  const outcome = await runAgentSummary(runtime, {
+    entries,
+    events,
+    model: { properties: { contextWindow: 100_000 } },
+    tools: [{ name: "History" }],
+    protectedMessages: 2,
+    baselineTokens: 80,
+    preTokenCount: 300,
+    aggregateTokens: 500,
+    trigger: CompactTrigger.Manual,
+    phase: CompactPhase.StandaloneTurn,
+    compactReason: CompactReason.UserRequested,
+    traceContext: { traceId: "t", turnId: "u" },
+    summaryModel,
+  });
+  assert.equal(outcome.status, "applied");
+  assert.equal(outcome.batchesPlanned, 1);
+  assert.equal(outcome.batchesProcessed, 1);
+  assert.equal(outcome.summarizedMessageCount, 2);
+  assert.equal(requested.length, 1, "只发起一批无工具摘要请求");
+  assert.deepEqual(requested[0].tools, [], "摘要请求显式不带工具");
+  assert.equal(requested[0].messages[0].role, "system");
+  assert.ok(String(requested[0].messages[1].content).includes("第一问"));
+  assert.ok(String(requested[0].messages[1].content).includes("role=user history=none"));
+  assert.equal(persisted.length, 5, "落盘一条摘要消息");
+  const boundaryMessage = persisted.find((message) => message.info.id === outcome.summaryMessageId);
+  const compactionPart = boundaryMessage.parts.find((part) => part.type === "compaction");
+  assert.equal(compactionPart.compactBoundary.summarySource, "model");
+  assert.equal(compactionPart.compactBoundary.lastSummarizedMessageId, "msg_2");
+  assert.equal(compactionPart.compactBoundary.summarizedMessageCount, 2);
+  assert.equal(compactionPart.compactBoundary.preservedSegment.headMessageId, "msg_3");
+  assert.equal(compactionPart.compactBoundary.preservedSegment.tailMessageId, "msg_4");
+  assert.equal(compactionPart.compactBoundary.truePostCompactTokenCount !== undefined, true);
+  const summaryTextPart = boundaryMessage.parts.find((part) => part.type === "text");
+  assert.match(summaryTextPart.text, /### 批次 1/);
+  assert.ok(events.some((event) => event.type === "compact_boundary"));
+  assert.ok(runtime.messageHistory.entries.length <= 3, "按冷恢复路径重建运行历史");
+});
+
+test("步骤4 AGENT 总结：模型返回工具调用或空文本时不落边界、不改运行历史", async () => {
+  const { runtime, persisted, entries, summaryModel } = await summaryFixture();
+  const badModel = {
+    ...summaryModel,
+    generateText: async () => ({
+      finishReason: "tool-calls",
+      text: "",
+      toolCalls: [{ id: "tc1", name: "Read", input: {} }],
+      usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+    }),
+  };
+  const events = [];
+  const outcome = await runAgentSummary(runtime, {
+    entries,
+    events,
+    model: { properties: { contextWindow: 100_000 } },
+    tools: [{ name: "History" }],
+    protectedMessages: 2,
+    baselineTokens: 80,
+    preTokenCount: 300,
+    aggregateTokens: 500,
+    trigger: CompactTrigger.Manual,
+    phase: CompactPhase.StandaloneTurn,
+    compactReason: CompactReason.UserRequested,
+    traceContext: { traceId: "t", turnId: "u" },
+    summaryModel: badModel,
+  });
+  assert.equal(outcome.status, "failed");
+  assert.equal(outcome.reason, "summary_result_contains_tool_calls");
+  assert.equal(persisted.length, 4, "失败不落摘要消息");
+  assert.equal(events.length, 0);
+  assert.equal(runtime.messageHistory.entries.length, 4, "运行历史不变");
+});
+
+test("步骤4 AGENT 总结：持久化摘要失败时清理已落盘消息并恢复运行历史", async () => {
+  const { runtime, persisted, entries, summaryModel } = await summaryFixture();
+  const originalPersistPart = runtime.persistPart;
+  let partCount = 0;
+  runtime.persistPart = async (part, traceContext) => {
+    partCount += 1;
+    if (partCount >= 2) throw new Error("disk full");
+    return originalPersistPart(part, traceContext);
+  };
+  const events = [];
+  const outcome = await runAgentSummary(runtime, {
+    entries,
+    events,
+    model: { properties: { contextWindow: 100_000 } },
+    tools: [{ name: "History" }],
+    protectedMessages: 2,
+    baselineTokens: 80,
+    preTokenCount: 300,
+    aggregateTokens: 500,
+    trigger: CompactTrigger.Manual,
+    phase: CompactPhase.StandaloneTurn,
+    compactReason: CompactReason.UserRequested,
+    traceContext: { traceId: "t", turnId: "u" },
+    summaryModel,
+  });
+  assert.equal(outcome.status, "failed");
+  assert.equal(outcome.reason, "persist_failed");
+  assert.equal(persisted.length, 4, "已落盘的摘要消息被清理");
+  assert.equal(events.length, 0, "不写边界事件");
+  assert.equal(runtime.messageHistory.entries.length, 4, "运行历史恢复到摘要前");
+});
+
+test("策略解析与 strict schema 支持 AGENT 总结两字段，非法值回落并记问题", () => {
+  const ok = resolveContextCompression(
+    { agentSummaryEnabled: true, agentSummaryAggregateTokens: 5_000 },
+    100_000,
+  );
+  assert.equal(ok.policy.agentSummaryEnabled, true);
+  assert.equal(ok.policy.agentSummaryAggregateTokens, 5_000);
+  assert.deepEqual(ok.issues, []);
+  const bad = resolveContextCompression(
+    { agentSummaryEnabled: "yes", agentSummaryAggregateTokens: 999 },
+    100_000,
+  );
+  assert.equal(bad.policy.agentSummaryEnabled, false);
+  assert.equal(bad.policy.agentSummaryAggregateTokens, 50_000);
+  assert.equal(bad.issues.length, 2);
+});
+
+test("水合恢复 sourceMessageId，但合成/附件条目不携带", async () => {
+  const { MessageHistoryImpl } = await import("../src/agent/message-history.js");
+  const { hydrateMessageHistoryFromSession } = await import(
+    "../src/agent/session-history-hydrator.js"
+  );
+  const now = Date.now();
+  const sessionId = "sess_src";
+  const persisted = [
+    {
+      info: {
+        id: "u1",
+        sessionID: sessionId,
+        role: "user",
+        time: { created: now },
+      },
+      parts: [{ id: "p1", sessionID: sessionId, messageID: "u1", type: "text", text: "真实问题" }],
+    },
+    {
+      info: {
+        id: "a1",
+        sessionID: sessionId,
+        role: "assistant",
+        time: { created: now + 1 },
+      },
+      parts: [{ id: "p2", sessionID: sessionId, messageID: "a1", type: "text", text: "真实回答" }],
+    },
+  ];
+  const history = new MessageHistoryImpl();
+  await hydrateMessageHistoryFromSession({
+    artifactStore: undefined,
+    history,
+    messages: persisted,
+  });
+  const entries = history.borrowReadOnlyRuntimeEntries();
+  const userEntry = entries.find((entry) => entry.message?.role === "user");
+  const assistantEntry = entries.find((entry) => entry.message?.role === "assistant");
+  assert.equal(userEntry.sourceMessageId, "u1");
+  assert.equal(assistantEntry.sourceMessageId, "a1");
+});
+
+test("流水线步骤4：开启 AGENT 总结时在步骤3后执行并停止，不再进入步骤5", async () => {
+  const { runtime, persisted, entries, requested, summaryModel } = await summaryFixture();
+  const events = [];
+  const compression = resolveContextCompression(
+    {
+      compressThreshold: { value: 65, unit: "percent" },
+      baselineThreshold: { value: 20, unit: "percent" },
+      protectedMessages: 2,
+      fieldCapChars: 2_000,
+      agentSummaryEnabled: true,
+      agentSummaryAggregateTokens: 1_000,
+    },
+    1_000,
+  );
+  const result = await runCompactionPipeline({
+    runtime,
+    entries,
+    events,
+    model: { properties: { contextWindow: 1_000, supportsMidConversationSystem: false } },
+    traceContext: { traceId: "t", turnId: "u" },
+    tools: [{ name: "History" }],
+    compression,
+    useMidConversationSystem: false,
+    trigger: CompactTrigger.Manual,
+    phase: CompactPhase.StandaloneTurn,
+    compactReason: CompactReason.UserRequested,
+    agentSummaryModel: summaryModel,
+  });
+  assert.equal(result.changed, true);
+  assert.equal(result.textTruncationApplied, false, "文本未超单字段上限");
+  assert.equal(result.summaryApplied, true);
+  assert.equal(result.truncationApplied, false, "步骤4成功后不执行步骤5");
+  assert.equal(result.summary.batchesProcessed, 1);
+  assert.equal(requested.length, 1);
+  assert.equal(persisted.length, 5);
+  const boundaryMessage = persisted.find((message) => message.info.id === result.entries.find((entry) => entry.message?.role === "user")?.sourceMessageId);
+  assert.equal(events.filter((event) => event.type === "compact_boundary").length, 1);
+  assert.ok(boundaryMessage === undefined || boundaryMessage.info.semantics?.kind === "compact_summary");
+});
+
+test("流水线步骤4：总结调用失败时丢弃摘要并继续步骤5兜底", async () => {
+  const { runtime, persisted, entries, summaryModel } = await summaryFixture();
+  runtime.config = {
+    ...runtime.config,
+    contextCompression: {
+      compressThreshold: { value: 65, unit: "percent" },
+      baselineThreshold: { value: 5, unit: "percent" },
+      protectedMessages: 2,
+      fieldCapChars: 2_000,
+      agentSummaryEnabled: true,
+      agentSummaryAggregateTokens: 1_000,
+    },
+  };
+  const failingModel = {
+    ...summaryModel,
+    generateText: async () => {
+      throw new Error("summary api failed");
+    },
+  };
+  const events = [];
+  const compression = resolveContextCompression(
+    {
+      compressThreshold: { value: 65, unit: "percent" },
+      baselineThreshold: { value: 5, unit: "percent" },
+      protectedMessages: 2,
+      fieldCapChars: 2_000,
+      agentSummaryEnabled: true,
+      agentSummaryAggregateTokens: 1_000,
+    },
+    1_000,
+  );
+  const result = await runCompactionPipeline({
+    runtime,
+    entries,
+    events,
+    model: { properties: { contextWindow: 1_000, supportsMidConversationSystem: false } },
+    traceContext: { traceId: "t", turnId: "u" },
+    tools: [{ name: "History" }],
+    compression,
+    useMidConversationSystem: false,
+    trigger: CompactTrigger.Manual,
+    phase: CompactPhase.StandaloneTurn,
+    compactReason: CompactReason.UserRequested,
+    agentSummaryModel: failingModel,
+  });
+  assert.equal(result.summaryApplied, false);
+  assert.ok(
+    result.entries.some((entry) =>
+      String(entry.message?.content ?? entry.content ?? "").includes("消息被截断"),
+    ),
+    "步骤5写回截断提示",
+  );
+  assert.equal(persisted.length, 5, "只落步骤5的截断边界");
+  const boundaryMessage = persisted.at(-1);
+  assert.equal(boundaryMessage.parts.find((part) => part.type === "compaction")?.compactBoundary.summarySource, "model");
+  assert.ok(
+    boundaryMessage.parts.find((part) => part.type === "text")?.text.includes("消息被截断"),
+  );
+  assert.equal(events.filter((event) => event.type === "compact_boundary").length, 1);
+});
+
+test("流水线步骤4：系统提示词加工具定义超过初始阈值时抛固定开销错误", async () => {
+  const { runtime, persisted, entries, summaryModel } = await summaryFixture();
+  const compression = resolveContextCompression(
+    {
+      compressThreshold: { value: 65, unit: "percent" },
+      baselineThreshold: { value: 100, unit: "tokens" },
+      protectedMessages: 2,
+      fieldCapChars: 2_000,
+      agentSummaryEnabled: true,
+    },
+    1_000,
+  );
+  // 阈值校验会把过低的 token 值回落默认，这里改用 5% 的 1,000 窗口（初始阈值 50）。
+  const resolved = {
+    ...compression,
+    baselineTokens: 50,
+    compressTokens: 650,
+    policy: { ...compression.policy, agentSummaryEnabled: true },
+  };
+  await assert.rejects(
+    () =>
+      runCompactionPipeline({
+        runtime,
+        entries,
+        events: [],
+        model: { properties: { contextWindow: 1_000, supportsMidConversationSystem: false } },
+        traceContext: { traceId: "t", turnId: "u" },
+        tools: [{ name: "Big", description: "d".repeat(10_000), inputSchema: {} }],
+        compression: resolved,
+        useMidConversationSystem: false,
+        trigger: CompactTrigger.Manual,
+        phase: CompactPhase.StandaloneTurn,
+        compactReason: CompactReason.UserRequested,
+        agentSummaryModel: summaryModel,
+      }),
+    (error) => error.context?.providerCode === "context_compression_overhead_exceeded",
+  );
+  assert.equal(persisted.length, 4, "固定开销检查失败不改持久化");
 });

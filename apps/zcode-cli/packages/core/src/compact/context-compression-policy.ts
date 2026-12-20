@@ -117,6 +117,21 @@ export function resolveContextCompression(
     issues,
     "idleMinutes",
   );
+  let agentSummaryEnabled = defaults.agentSummaryEnabled;
+  if (input?.agentSummaryEnabled !== undefined) {
+    if (typeof input.agentSummaryEnabled === "boolean") {
+      agentSummaryEnabled = input.agentSummaryEnabled;
+    } else {
+      issues.push("agentSummaryEnabled 不是布尔值，回落默认值");
+    }
+  }
+  const agentSummaryAggregateTokens = resolveBoundedInt(
+    input?.agentSummaryAggregateTokens,
+    defaults.agentSummaryAggregateTokens,
+    CONTEXT_COMPRESSION_LIMITS.agentSummaryAggregateTokens,
+    issues,
+    "agentSummaryAggregateTokens",
+  );
 
   const window =
     Number.isFinite(contextWindowTokens) && (contextWindowTokens ?? 0) > 0
@@ -143,6 +158,8 @@ export function resolveContextCompression(
       protectedMessages,
       fieldCapChars,
       idleMinutes,
+      agentSummaryEnabled,
+      agentSummaryAggregateTokens,
     },
     ...thresholds,
     issues,
