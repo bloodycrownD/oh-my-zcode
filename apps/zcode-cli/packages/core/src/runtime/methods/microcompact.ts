@@ -1,11 +1,16 @@
 import { CompactPhase, SessionEventType, traceContextToLogContext } from "../deps.js";
 import type { Model, SessionEvent, TraceContext } from "../deps.js";
+import { invalidateAssistantTokenUsage } from "../../agent/message-history.js";
 import {
   DEFAULT_MICROCOMPACT_RESULT_TRUNCATE_NOTICE_WITHOUT_HISTORY,
   type LocalMicrocompactPolicyConfig,
 } from "../../compact/microcompact.js";
 import { resolveContextCompression } from "../../compact/context-compression-policy.js";
 import { estimateEntryTokenCounts } from "../../compact/drop-oldest-turns.js";
+import {
+  calibrateLocalTokens,
+  type TokenEstimateCalibration,
+} from "../../compact/usage-token-calibration.js";
 import { truncateOldestTurns } from "./compact-truncation.js";
 import { CompactReason, CompactTrigger } from "../deps.js";
 import { MicrocompactTrigger } from "@zcode/contracts";
@@ -47,7 +52,8 @@ export async function microcompactIfNeeded(
   if (this.config.compact?.enabled === false || !compression.policy.enabled) return false;
   throwIfTurnAborted(abortSignal);
 
-  const hasHistoryTool = this.getTools(context.model).some((tool) => tool.name === "History");
+  const tools = this.getTools(context.model);
+  const hasHistoryTool = tools.some((tool) => tool.name === "History");
   const microcompactConfig: LocalMicrocompactPolicyConfig = {
     enabled: true,
     thresholdTokens: compression.compressTokens,
@@ -69,6 +75,7 @@ export async function microcompactIfNeeded(
     entries: context.turnRequestState.entries,
     lastAssistantCompletedAtMs: this.lastAssistantCompletedAtMs,
     useMidConversationSystem,
+    tools,
   });
 
   // 第二级是一次压缩的后半段，不是每个请求的上限：只有本次确实因占用触发了压缩，
@@ -80,6 +87,7 @@ export async function microcompactIfNeeded(
         context,
         compression.baselineTokens,
         useMidConversationSystem,
+        result.tokenCalibration,
       );
     }
     this.logger?.debug("Microcompact skipped", {
@@ -96,14 +104,16 @@ export async function microcompactIfNeeded(
     return false;
   }
 
-  const recordableEntries = filterOutputTokenContinuationEntries(result.entries);
+  const recordableEntries = invalidateAssistantTokenUsage(
+    filterOutputTokenContinuationEntries(result.entries),
+  );
   this.messageHistory.replaceMessages(
     preserveCanonicalContextPrefix(
       this.messageHistory.borrowReadOnlyRuntimeEntries(),
       recordableEntries,
     ),
   );
-  context.turnRequestState.entries = result.entries;
+  context.turnRequestState.entries = invalidateAssistantTokenUsage(result.entries);
 
   const payload = {
     ...result.payload,
@@ -132,6 +142,7 @@ export async function microcompactIfNeeded(
       context,
       compression.baselineTokens,
       useMidConversationSystem,
+      result.tokenCalibration,
     );
   }
   return true;
@@ -143,20 +154,26 @@ async function truncateIfOverBaseline(
   context: MicrocompactRuntimeContext,
   baselineTokens: number,
   useMidConversationSystem: boolean,
+  tokenCalibration: TokenEstimateCalibration | undefined,
 ): Promise<void> {
-  const tokens = estimateEntryTokenCounts(
+  const projectTokens = estimateEntryTokenCounts(
     context.turnRequestState.entries,
     useMidConversationSystem,
   ).reduce((total, count) => total + count, 0);
+  // 一级刚写回时旧 usage 锚点已失效，沿用压缩前算出的比例；没有锚点时按纯本地估算。
+  const tokens = calibrateLocalTokens(projectTokens, tokenCalibration);
   if (tokens <= baselineTokens) return;
   const truncation = await truncateOldestTurns(runtime, {
     entries: context.turnRequestState.entries,
     events: context.events,
     model: context.model,
     traceContext: context.turnTraceContext,
+    tokenCalibration,
     trigger: CompactTrigger.Auto,
     phase: context.phase,
     compactReason: CompactReason.ContextLimit,
   });
-  if (truncation.applied) context.turnRequestState.entries = truncation.entries;
+  if (truncation.applied) {
+    context.turnRequestState.entries = invalidateAssistantTokenUsage(truncation.entries);
+  }
 }

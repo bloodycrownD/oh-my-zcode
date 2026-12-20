@@ -20,6 +20,7 @@ import type {
 import { hydrateMessageHistoryFromSession } from "../../agent/session-history-hydrator.js";
 import {
   createRuntimeUserEntry,
+  invalidateAssistantTokenUsage,
   legacySyntheticRuntimeMetadata,
   type RuntimeMessageEntry,
 } from "../../agent/message-history.js";
@@ -31,9 +32,14 @@ import {
   CONTEXT_COMPRESSION_TRUNCATED_NOTICE_WITHOUT_HISTORY,
   dropOldestTurnsForRequest,
   estimateEntryTokenCounts,
+  estimateEntryTokenCountsWithUsage,
   insertTruncatedNotice,
-  throwProtectedZoneExceeded,
 } from "../../compact/drop-oldest-turns.js";
+import {
+  calibrateLocalTokens,
+  estimateToolDefinitionTokens,
+  type TokenEstimateCalibration,
+} from "../../compact/usage-token-calibration.js";
 import { estimateTokens } from "../../context/utils.js";
 import { isCompactPreservableSessionMessage } from "../../agent/compact-session.js";
 import { activeSessionMessages } from "../../agent/session-history-hydrator.js";
@@ -64,6 +70,8 @@ export interface CompactTruncationOptions {
   dropAllRemovable?: boolean;
   /** 只在传入的条目上截断并返回结果，不改运行历史与存储。 */
   writeBack?: boolean;
+  /** 调用方在改写前按最近 provider usage 算好的比例；不传时在本次条目上现算。 */
+  tokenCalibration?: TokenEstimateCalibration;
 }
 
 /**
@@ -86,22 +94,41 @@ export async function truncateOldestTurns(
   const useMidConversationSystem =
     runtime.config.midConversationSystem?.mode === "force" ||
     options.model.properties.supportsMidConversationSystem;
-  const hasHistoryTool = runtime.getTools(options.model).some((tool) => tool.name === "History");
+  const tools = runtime.getTools(options.model);
+  const hasHistoryTool = tools.some((tool) => tool.name === "History");
   const noticeText = hasHistoryTool
     ? CONTEXT_COMPRESSION_TRUNCATED_NOTICE
     : CONTEXT_COMPRESSION_TRUNCATED_NOTICE_WITHOUT_HISTORY;
+  const toolDefinitionLocalTokens = estimateToolDefinitionTokens(tools);
+  const sourceEstimate = estimateEntryTokenCountsWithUsage(
+    options.entries,
+    useMidConversationSystem,
+    toolDefinitionLocalTokens,
+  );
+  const tokenCalibration = options.tokenCalibration ?? sourceEstimate.calibration;
+  const systemPromptLocalTokens = options.entries.reduce(
+    (total, entry, index) =>
+      "message" in entry && entry.message.role === "system"
+        ? total + (sourceEstimate.tokenCounts[index] ?? 0)
+        : total,
+    0,
+  );
   const requestDrop = dropOldestTurnsForRequest({
     entries: options.entries,
     baselineTokens: compression.baselineTokens,
     protectedMessages: compression.policy.protectedMessages,
     useMidConversationSystem,
     dropAllRemovable: options.dropAllRemovable,
+    tokenCalibration,
   });
   const preTokenCount = requestDrop.preTokenCount;
   const estimate = (entries: readonly RuntimeMessageEntry[]) =>
-    estimateEntryTokenCounts(entries, useMidConversationSystem).reduce(
-      (total, count) => total + count,
-      0,
+    calibrateLocalTokens(
+      estimateEntryTokenCounts(entries, useMidConversationSystem).reduce(
+        (total, count) => total + count,
+        0,
+      ),
+      tokenCalibration,
     );
 
   const persisted =
@@ -111,14 +138,21 @@ export async function truncateOldestTurns(
           baselineTokens: compression.baselineTokens,
           minMessages: compression.policy.protectedMessages,
           dropAll: options.dropAllRemovable === true,
+          tokenScale: tokenCalibration?.scale,
+          // provider input 含系统提示词与工具定义；持久化消息只有对话正文，选择保留段时要补上。
+          extraLocalTokens: tokenCalibration
+            ? systemPromptLocalTokens + tokenCalibration.fixedLocalTokens
+            : 0,
         });
   if (!persisted) {
     // 没有会话存储（或会话带分支回退记录）时退回只动运行时条目：本次进程内生效，不落边界。
     if (requestDrop.droppedTurnCount === 0)
       return notApplied(options.entries, preTokenCount, noticeText);
-    const entries = insertTruncatedNotice(
-      requestDrop.entries,
-      createRuntimeUserEntry(noticeText, legacySyntheticRuntimeMetadata()),
+    const entries = invalidateAssistantTokenUsage(
+      insertTruncatedNotice(
+        requestDrop.entries,
+        createRuntimeUserEntry(noticeText, legacySyntheticRuntimeMetadata()),
+      ),
     );
     if (options.writeBack !== false) {
       runtime.messageHistory.replaceMessages(
@@ -139,13 +173,7 @@ export async function truncateOldestTurns(
       noticeText,
     };
   }
-  if (options.dropAllRemovable !== true && persisted.keptTokens > compression.baselineTokens) {
-    throwProtectedZoneExceeded({
-      postTokenCount: persisted.keptTokens,
-      baselineTokens: compression.baselineTokens,
-      protectedMessages: compression.policy.protectedMessages,
-    });
-  }
+  // 砍到保护区边缘仍超过初始阈值：照常发送、接受略超，不报错。
   if (persisted.kept.length === 0 || persisted.droppedMessageCount === 0) {
     return notApplied(options.entries, preTokenCount, noticeText);
   }
@@ -192,7 +220,10 @@ export async function truncateOldestTurns(
   rebuildContextPrefix(runtime);
   runtime.latestConversationMessageId = summaryMessageId;
   runtime.readFileState.clear();
-  const entries = runtime.messageHistory.borrowReadOnlyRuntimeEntries();
+  const entries = invalidateAssistantTokenUsage(
+    runtime.messageHistory.borrowReadOnlyRuntimeEntries(),
+  );
+  runtime.messageHistory.replaceMessages(entries);
   const postTokenCount = estimate(entries);
   runtime.logger?.info("Oldest turns truncated", {
     ...traceContextToLogContext(options.traceContext),
@@ -247,7 +278,13 @@ interface PersistedCut {
  */
 async function loadPersistedCut(
   runtime: AgentRuntimeInternal,
-  limits: { baselineTokens: number; minMessages: number; dropAll: boolean },
+  limits: {
+    baselineTokens: number;
+    minMessages: number;
+    dropAll: boolean;
+    tokenScale?: number;
+    extraLocalTokens?: number;
+  },
 ): Promise<PersistedCut | undefined> {
   if (!runtime.sessionStore) return undefined;
   const [session, messages] = await Promise.all([
@@ -258,10 +295,12 @@ async function loadPersistedCut(
   if (session?.revert) return undefined;
   const active = activeSessionMessages(messages ?? []).filter(isCompactPreservableSessionMessage);
   const rounds = groupByAssistantStartedRounds(active, (message) => message.info.role);
-  const sizes = rounds.map((round) => persistedTokens(round));
+  const tokenScale = limits.tokenScale ?? 1;
+  const extraTokens = (limits.extraLocalTokens ?? 0) * tokenScale;
+  const sizes = rounds.map((round) => persistedTokens(round) * tokenScale);
   const counts = rounds.map((round) => round.length);
   let start = rounds.length - 1;
-  let total = sizes[start] ?? 0;
+  let total = (sizes[start] ?? 0) + extraTokens;
   let keptMessages = counts[start] ?? 0;
   while (start > 0) {
     const mustKeep = keptMessages < limits.minMessages;
@@ -276,7 +315,7 @@ async function loadPersistedCut(
   return {
     active,
     kept,
-    keptTokens: total,
+    keptTokens: Math.ceil(total),
     droppedMessageCount: active.length - kept.length,
   };
 }

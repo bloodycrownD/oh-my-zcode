@@ -1,6 +1,7 @@
 import { DEFAULT_MICROCOMPACT_RESULT_TRUNCATE_NOTICE_WITHOUT_HISTORY } from "../../compact/microcompact.js";
 import { resolveContextCompression } from "../../compact/context-compression-policy.js";
 import { estimateEntryTokenCounts } from "../../compact/drop-oldest-turns.js";
+import { calibrateLocalTokens } from "../../compact/usage-token-calibration.js";
 import { maybeLocalMicrocompactRuntimeEntries } from "../helpers/index.js";
 import {
   filterOutputTokenContinuationEntries,
@@ -16,6 +17,7 @@ import {
 import type { Model, SessionEvent, TraceContext } from "../deps.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import type { RuntimeMessageEntry } from "../../agent/message-history.js";
+import { invalidateAssistantTokenUsage } from "../../agent/message-history.js";
 import { truncateOldestTurns } from "./compact-truncation.js";
 
 export interface ProgrammaticCompactionResult {
@@ -74,7 +76,8 @@ export async function runProgrammaticCompaction(
   };
   if (runtime.config.compact?.enabled === false || !compression.policy.enabled) return empty;
 
-  const hasHistoryTool = runtime.getTools(options.model).some((tool) => tool.name === "History");
+  const tools = runtime.getTools(options.model);
+  const hasHistoryTool = tools.some((tool) => tool.name === "History");
   const useMidConversationSystem =
     runtime.config.midConversationSystem?.mode === "force" ||
     options.model.properties.supportsMidConversationSystem;
@@ -91,11 +94,14 @@ export async function runProgrammaticCompaction(
     },
     entries,
     useMidConversationSystem,
+    tools,
   });
 
   const payload = result.payload;
   if (payload) {
-    const recordableEntries = filterOutputTokenContinuationEntries(result.entries);
+    const recordableEntries = invalidateAssistantTokenUsage(
+      filterOutputTokenContinuationEntries(result.entries),
+    );
     runtime.messageHistory.replaceMessages(
       preserveCanonicalContextPrefix(
         runtime.messageHistory.borrowReadOnlyRuntimeEntries(),
@@ -124,9 +130,12 @@ export async function runProgrammaticCompaction(
   }
 
   // 第二级：占用仍超初始阈值时截掉最早的回合；没有可截短的工具内容时也照样判断。
-  const afterLevel1 = estimateEntryTokenCounts(result.entries, useMidConversationSystem).reduce(
-    (total, count) => total + count,
-    0,
+  const afterLevel1 = calibrateLocalTokens(
+    estimateEntryTokenCounts(result.entries, useMidConversationSystem).reduce(
+      (total, count) => total + count,
+      0,
+    ),
+    result.tokenCalibration,
   );
   const manual = options.forcedTrigger === "manual";
   const truncation =
@@ -136,6 +145,7 @@ export async function runProgrammaticCompaction(
           events: options.events,
           model: options.model,
           traceContext: options.traceContext,
+          tokenCalibration: result.tokenCalibration,
           trigger: manual ? CompactTrigger.Manual : CompactTrigger.Reactive,
           phase: manual ? CompactPhase.StandaloneTurn : CompactPhase.Reactive,
           compactReason: manual ? CompactReason.UserRequested : CompactReason.ProviderOverflow,
@@ -156,7 +166,9 @@ export async function runProgrammaticCompaction(
   if (truncation?.applied) parts.push(`，截掉最早 ${truncation.droppedTurnCount} 个回合`);
   return {
     applied: true,
-    entries: truncation?.applied ? truncation.entries : result.entries,
+    entries: truncation?.applied
+      ? truncation.entries
+      : invalidateAssistantTokenUsage(result.entries),
     truncatedResultCount: payload?.clearedMessageCount ?? 0,
     truncatedInputCount,
     droppedTurnCount: truncation?.droppedTurnCount ?? 0,

@@ -8,6 +8,7 @@ import {
 } from "@zcode/contracts";
 import type { CompactModelMessage } from "./manual.js";
 import { estimateMessageTokens } from "./manual.js";
+import { calibrateLocalTokens, type TokenEstimateCalibration } from "./usage-token-calibration.js";
 
 export const MICROCOMPACT_TRUNCATION_MARK = "[已截断";
 export const DEFAULT_MICROCOMPACT_IDLE_THRESHOLD_MINUTES = 60;
@@ -90,10 +91,15 @@ export function maybeLocalMicrocompactMessages<T extends LocalMicrocompactMessag
   messages: readonly T[];
   resolveToolResultName?: (message: T, index: number) => string | undefined;
   nowMs?: number;
+  /** 最近 provider usage 校准后的比例；省略时退回纯本地字符估算。 */
+  tokenCalibration?: TokenEstimateCalibration;
 }): LocalMicrocompactResult<T> {
   const config = input.config ?? {};
   const messages = input.messages.map(cloneLocalMicrocompactMessage);
-  const estimatedTokenCount = estimateMessageTokens(messages);
+  const estimatedTokenCount = calibrateLocalTokens(
+    estimateMessageTokens(messages),
+    input.tokenCalibration,
+  );
   const thresholdTokens = positiveInt(config.thresholdTokens);
 
   if (config.enabled === false) {
@@ -178,7 +184,10 @@ export function maybeLocalMicrocompactMessages<T extends LocalMicrocompactMessag
     };
   }
 
-  const postTokenCount = estimateMessageTokens(messages);
+  const postTokenCount = calibrateLocalTokens(
+    estimateMessageTokens(messages),
+    input.tokenCalibration,
+  );
   const tokensSaved = Math.max(0, estimatedTokenCount - postTokenCount);
   const minSavings = positiveInt(config.minTokenSavings) ?? DEFAULT_MICROCOMPACT_MIN_TOKEN_SAVINGS;
   if (tokensSaved < minSavings) {

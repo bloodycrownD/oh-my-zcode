@@ -4,11 +4,15 @@ import type { RuntimeMessageEntry } from "../../agent/message-history.js";
 import {
   buildContextCompressionNoticeEntries,
   dropOldestTurnsForRequest,
-  estimateEntryTokenCounts,
+  estimateEntryTokenCountsWithUsage,
   insertTruncatedNotice,
 } from "../../compact/drop-oldest-turns.js";
 import { resolveContextCompression } from "../../compact/context-compression-policy.js";
-import { estimateTokens } from "../../context/utils.js";
+import {
+  calibrateLocalTokens,
+  estimateToolDefinitionTokens,
+  scaleLocalTokens,
+} from "../../compact/usage-token-calibration.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import type { RegularTurnLoopState } from "./turn-loop-state.js";
 
@@ -41,19 +45,28 @@ export function applyRequestSideContextCompression(
   const useMidConversationSystem =
     runtime.config.midConversationSystem?.mode === "force" ||
     state.model.properties.supportsMidConversationSystem;
-  const entryTokens = estimateEntryTokenCounts(requestEntries, useMidConversationSystem);
-  const estimatedTokenCount = entryTokens.reduce((total, count) => total + count, 0);
+  const toolDefinitionLocalTokens = estimateToolDefinitionTokens(tools);
+  const { tokenCounts: entryTokens, calibration } = estimateEntryTokenCountsWithUsage(
+    requestEntries,
+    useMidConversationSystem,
+    toolDefinitionLocalTokens,
+  );
+  const estimatedTokenCount = calibrateLocalTokens(
+    entryTokens.reduce((total, count) => total + count, 0),
+    calibration,
+  );
   // 固定开销只有系统提示词（system 角色的条目）和全部工具定义。不能用「第一个回合起点之前」
   // 来圈：子代理这类会话没有真实用户消息，那样会把整段对话都算成固定开销，对话一超过初始
   // 阈值就被拦下，根本轮不到自动压缩。
-  const systemPromptTokens = entryTokens.reduce(
+  const systemPromptLocalTokens = entryTokens.reduce(
     (total, count, index) =>
       "message" in requestEntries[index]! && requestEntries[index]!.message.role === "system"
         ? total + count
         : total,
     0,
   );
-  const toolDefinitionTokens = estimateToolDefinitionTokens(tools);
+  const systemPromptTokens = scaleLocalTokens(systemPromptLocalTokens, calibration);
+  const toolDefinitionTokens = scaleLocalTokens(toolDefinitionLocalTokens, calibration);
   const overheadTokens = systemPromptTokens + toolDefinitionTokens;
   const baselineTokens = compression.baselineTokens;
   const disabled: RequestSideCompressionOutcome = {
@@ -98,6 +111,7 @@ export function applyRequestSideContextCompression(
     protectedMessages: compression.policy.protectedMessages,
     useMidConversationSystem,
     dropAllRemovable: escalate,
+    tokenCalibration: calibration,
     // 不升级时把阈值放到无穷大，等于不截。
     baselineTokens: escalate ? baselineTokens : Number.MAX_SAFE_INTEGER,
   });
@@ -137,20 +151,4 @@ export function applyRequestSideContextCompression(
   return { entries, outcome };
 }
 
-export function estimateToolDefinitionTokens(tools: readonly ModelToolContract[]): number {
-  let tokens = 0;
-  for (const tool of tools) {
-    try {
-      tokens += estimateTokens(
-        JSON.stringify({
-          description: tool.description,
-          name: tool.name,
-          inputSchema: tool.inputSchema,
-        }),
-      );
-    } catch {
-      tokens += estimateTokens(tool.name + (tool.description ?? ""));
-    }
-  }
-  return tokens;
-}
+export { estimateToolDefinitionTokens };

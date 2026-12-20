@@ -1,3 +1,4 @@
+import type { ModelToolContract } from "@zcode/contracts";
 import type { LocalMicrocompactPolicyConfig } from "../deps.js";
 import {
   cloneModelMessageContent,
@@ -6,11 +7,17 @@ import {
 } from "../../agent/message-history.js";
 import { buildProviderRequestMessages } from "./provider-request-messages.js";
 import { maybeLocalMicrocompactMessages } from "../../compact/microcompact.js";
+import {
+  estimateToolDefinitionTokens,
+  resolveTokenEstimateCalibration,
+} from "../../compact/usage-token-calibration.js";
 
 export interface RuntimeMicrocompactResult {
   decision: ReturnType<typeof maybeLocalMicrocompactMessages>["decision"];
   entries: readonly RuntimeMessageEntry[];
   payload?: ReturnType<typeof maybeLocalMicrocompactMessages>["payload"];
+  /** 写回前按最近 provider usage 算出的本地 token 比例；写回让锚点失效后第二级仍沿用这一次的比例。 */
+  tokenCalibration?: ReturnType<typeof resolveTokenEstimateCalibration>;
 }
 
 export function maybeLocalMicrocompactRuntimeEntries(input: {
@@ -19,16 +26,26 @@ export function maybeLocalMicrocompactRuntimeEntries(input: {
   lastAssistantCompletedAtMs?: number;
   nowMs?: number;
   useMidConversationSystem?: boolean;
+  /** 工具定义参与 usage 校准比例的分母；不传时不做校准，退回纯本地估算。 */
+  tools?: readonly ModelToolContract[];
 }): RuntimeMicrocompactResult {
   const projection = buildProviderRequestMessages({
     entries: input.entries,
     applyCacheControl: false,
     useMidConversationSystem: input.useMidConversationSystem,
   });
+  const tokenCalibration =
+    input.tools === undefined
+      ? undefined
+      : resolveTokenEstimateCalibration({
+          projection,
+          toolDefinitionLocalTokens: estimateToolDefinitionTokens(input.tools),
+        });
   const result = maybeLocalMicrocompactMessages({
     config: input.config,
     lastAssistantCompletedAtMs: input.lastAssistantCompletedAtMs,
     messages: projection.messages,
+    tokenCalibration,
     // 候选分类读取权威目标身份，token 估算继续使用真实 provider 包装。
     resolveToolResultName: (message, index) => {
       const source = projection.sourceEntries[index];
@@ -44,6 +61,7 @@ export function maybeLocalMicrocompactRuntimeEntries(input: {
     return {
       decision: result.decision,
       entries: input.entries,
+      tokenCalibration,
     };
   }
 
@@ -104,5 +122,6 @@ export function maybeLocalMicrocompactRuntimeEntries(input: {
     decision: result.decision,
     entries,
     payload: result.payload,
+    tokenCalibration,
   };
 }

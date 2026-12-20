@@ -21,7 +21,7 @@ const {
   buildContextCompressionNoticeEntries,
   dropOldestTurnsForRequest,
   estimateEntryTokenCounts,
-  findTurnStartIndexes,
+  estimateEntryTokenCountsWithUsage,
   insertTruncatedNotice,
 } = await import("../src/compact/drop-oldest-turns.js");
 const { resolveContextCompression } = await import("../src/compact/context-compression-policy.js");
@@ -292,6 +292,18 @@ test("T-C8 运行时条目级：输入条目不被修改，附件元数据保留
 
 // ┈┈ 第二级 ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
 
+/** 运行时条目形态的长任务回合：一条真实用户消息之后跟几十次工具往返。 */
+function singleAgenticTurnEntries(toolCalls) {
+  const entries = [createRuntimeUserEntry("开始干活", realUserRuntimeMetadata())];
+  for (let index = 1; index <= toolCalls; index += 1) {
+    entries.push(
+      createRuntimeAssistantEntry("", [{ id: `a${index}`, name: "Read", input: { p: index } }]),
+    );
+    entries.push(createRuntimeToolResultEntry(`a${index}`, "Read", BIG, false));
+  }
+  return entries;
+}
+
 function runtimeTurns(count) {
   const entries = [
     { kind: "attachment", content: "系统前缀", metadata: { source: "context_prefix" } },
@@ -339,18 +351,22 @@ test("T-C4/T-C9 超过初始阈值：从最早的回合整回合移除，直到�
     baselineTokens: baseline,
     protectedMessages: 9,
   });
-  assert.equal(partial.droppedTurnCount, 3);
+  assert.ok(partial.droppedTurnCount >= 3);
   assert.ok(partial.postTokenCount <= baseline);
-  assert.equal(partial.entries[1].message.content.startsWith("第 4 回合"), true);
+  // 按消息截：第 3 个回合的用户消息被截掉，从它的 assistant 消息开始保留。
+  assert.equal(partial.entries[1].message.role, "assistant", "剩余对话不以工具结果开头");
+  assert.deepEqual(
+    partial.entries[1].message.toolCalls.map((call) => call.id),
+    ["c3"],
+  );
 });
 
 test("T-C5 回合数不足保护区时不移除；低于初始阈值时不移除", () => {
   const few = runtimeTurns(2);
-  // 保护区加上前缀就超过初始阈值：没有可砍的回合，直接报错（和固定开销超限同样处理）。
-  assert.throws(
-    () => dropOldestTurnsForRequest({ entries: few, baselineTokens: 1, protectedMessages: 9 }),
-    /保护区与固定开销超过初始阈值/,
-  );
+  // 全部消息都在保护区里：没有可截的消息，不截也不报错，照常发送、接受略超。
+  const nothing = dropOldestTurnsForRequest({ entries: few, baselineTokens: 1, protectedMessages: 9 });
+  assert.equal(nothing.droppedTurnCount, 0);
+  assert.deepEqual(nothing.entries, few);
   assert.equal(
     dropOldestTurnsForRequest({
       entries: few,
@@ -377,16 +393,6 @@ test("T-C5 回合数不足保护区时不移除；低于初始阈值时不移除
     }).droppedTurnCount,
     1,
   );
-});
-
-test("回合起点只认真实用户消息，系统提醒不算回合", () => {
-  const entries = [
-    createRuntimeUserEntry("第一回合", realUserRuntimeMetadata()),
-    systemReminderAttachmentEntry("todo_reminder", "提醒"),
-    createRuntimeUserEntry("合成的提醒", { source: "todo_reminder" }),
-    createRuntimeUserEntry("第二回合", realUserRuntimeMetadata()),
-  ];
-  assert.deepEqual(findTurnStartIndexes(entries), [0, 3]);
 });
 
 test("T-C6/T-C7 两条提示：有/无 History 文案；截断提示放在剩余对话最前面", () => {
@@ -901,8 +907,8 @@ test("长任务回合：保护区是最近 N 条消息，回合里更早的工�
   assert.equal(result.messages.length, history.length, "消息条数不变");
 });
 
-test("第二级：保护区落在哪个回合里，那个回合整体保留，不会砍出半个回合", () => {
-  // 前缀 + 4 个回合（每回合 3 条）。保护区 5 条：起点落在第 3 个回合中间。
+test("第二级：保护区落在回合中间时按消息截，截断点不落在工具结果上", () => {
+  // 前缀 + 4 个回合（每回合 3 条）。保护区 5 条：起点落在第 3 个回合的 assistant 消息上。
   const entries = runtimeTurns(4);
   const result = dropOldestTurnsForRequest({
     entries,
@@ -910,37 +916,44 @@ test("第二级：保护区落在哪个回合里，那个回合整体保留，�
     protectedMessages: 5,
     dropAllRemovable: true,
   });
-  // 保护区起点是第 9 条（下标 8），落在第 3 个回合（下标 7-9）中间：第 3 个回合整体保留。
-  assert.equal(result.droppedTurnCount, 2, "前两个回合完整移除");
-  assert.equal(result.entries.length, 1 + 6, "前缀 + 完整的第 3、4 个回合");
+  // 第 3 个回合的用户消息被截掉；它的 assistant 消息是保护区第一条，整体保留。
+  assert.equal(result.entries.length, 1 + 5, "前缀 + 保护区 5 条");
+  assert.equal(result.entries[1].message.role, "assistant", "剩余对话不以工具结果开头");
   const ids = result.entries.flatMap((entry) => entry.message?.toolCalls?.map((c) => c.id) ?? []);
   assert.deepEqual(ids, ["c3", "c4"]);
+  const toolIds = result.entries.flatMap((entry) =>
+    entry.message?.role === "tool" ? [entry.message.toolCallId] : [],
+  );
+  assert.deepEqual(toolIds, ["c3", "c4"], "工具调用与结果同进同退");
 });
 
-test("第二级：砍到保护区边缘仍超过初始阈值时直接报错，提示过长恢复的最后手段不报错", () => {
+test("第二级：长任务回合（一条用户消息 + 几十次工具往返）可以截到回合内部", () => {
+  // 修复前：整回合保护，这个回合一条都截不掉，超过初始阈值就直接报错，会话卡死。
+  const entries = [
+    { kind: "attachment", content: "系统前缀", metadata: { source: "context_prefix" } },
+    ...singleAgenticTurnEntries(60),
+  ];
+  const snapshot = JSON.stringify(entries);
+  const result = dropOldestTurnsForRequest({ entries, baselineTokens: 1, protectedMessages: 20 });
+  assert.ok(result.droppedTurnCount > 0, "回合内部有消息被截掉");
+  assert.equal(JSON.stringify(entries), snapshot, "输入不被修改");
+  assert.equal(result.entries[0].content, "系统前缀", "上下文前缀保留");
+  const keptMessages = result.entries.filter((entry) => !entry.kind || entry.kind !== "attachment");
+  assert.ok(keptMessages.length >= 20, "保护区不动");
+  assert.notEqual(keptMessages[0].message.role, "tool", "截断点不落在工具结果上");
+  for (let index = 1; index < keptMessages.length; index += 1) {
+    if (keptMessages[index].message.role !== "tool") continue;
+    const callIds = keptMessages[index - 1].message.toolCalls?.map((call) => call.id) ?? [];
+    assert.ok(callIds.includes(keptMessages[index].message.toolCallId), "工具结果紧跟它的调用");
+  }
+});
+
+test("第二级：砍到保护区边缘仍超过初始阈值时不报错，照常发送、接受略超", () => {
   const entries = runtimeTurns(8);
-  assert.throws(
-    () => dropOldestTurnsForRequest({ entries, baselineTokens: 1, protectedMessages: 9 }),
-    (error) => {
-      assert.match(
-        error.message,
-        /保护区与固定开销超过初始阈值：保护区（最近 9 条消息）与固定开销约 \d+ tokens，初始阈值 1 tokens/,
-      );
-      assert.equal(error.context.providerCode, "context_compression_protected_zone_exceeded");
-      assert.equal(error.context.baselineEstimate, 1);
-      assert.ok(error.context.keptEstimate > 1);
-      assert.equal(error.context.protectedMessages, 9);
-      return true;
-    },
-  );
-  // dropAllRemovable 是提示过长恢复的最后手段：截到保护区边缘就发出去，由服务商判定。
-  const escalated = dropOldestTurnsForRequest({
-    entries,
-    baselineTokens: 1,
-    protectedMessages: 9,
-    dropAllRemovable: true,
-  });
-  assert.equal(escalated.droppedTurnCount, 5);
+  const result = dropOldestTurnsForRequest({ entries, baselineTokens: 1, protectedMessages: 9 });
+  assert.equal(result.droppedTurnCount, 5);
+  assert.equal(result.entries.length, 1 + 3 * 3, "前缀 + 保护区 3 个回合");
+  assert.ok(result.postTokenCount > 1, "保护区本身超过初始阈值，接受略超");
 });
 
 test("token 估算对中文按两个字符一个 token 计，不再低估近一半", async () => {
@@ -980,4 +993,128 @@ test("子代理形态的会话（没有真实用户消息）：对话再长也�
     `固定开销应只有附件以外的系统部分: ${outcome.overheadTokens}`,
   );
   assert.ok(outcome.estimatedTokenCount > outcome.baselineTokens);
+});
+
+// ┈┈ provider usage 比例校准（2026-12-19 真机修正） ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+
+function usageTokens(input, output) {
+  return {
+    total: input + output,
+    input,
+    output,
+    reasoning: 0,
+    cache: { read: 0, write: 0 },
+  };
+}
+
+test("第一级触发按最近一次 provider usage 校准：本地字符估低时仍按真实占用触发", () => {
+  const entries = [
+    { message: { role: "system", content: "系统提示词" } },
+    createRuntimeUserEntry("第一回合" + "p".repeat(3_000), realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry("先看文件", undefined, undefined, undefined, usageTokens(4_000, 150)),
+    createRuntimeUserEntry("第二回合", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry("", [{ id: "t1", name: "Read", input: {} }]),
+    createRuntimeToolResultEntry("t1", "Read", BIG, false),
+    createRuntimeUserEntry("第三回合", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry("", [{ id: "t2", name: "Read", input: {} }]),
+    createRuntimeToolResultEntry("t2", "Read", "ok", false),
+  ];
+  const config = {
+    enabled: true,
+    thresholdTokens: 8_000,
+    protectedMessages: 3,
+    fieldCapChars: CAP,
+    minTokenSavings: 1,
+  };
+  const tools = [{ name: "History", description: "h", inputSchema: {} }];
+  const calibrated = maybeLocalMicrocompactRuntimeEntries({ config, entries, tools });
+  assert.equal(calibrated.decision.reason, "applied");
+  assert.equal(calibrated.decision.trigger, MicrocompactTrigger.TokenPressure);
+  assert.ok(calibrated.payload.preMicrocompactTokenCount >= 8_000);
+  // 不传 tools 时不做校准，退回纯本地估算，本地估算低于阈值。
+  const localOnly = maybeLocalMicrocompactRuntimeEntries({ config, entries });
+  assert.equal(localOnly.decision.reason, "not_triggered");
+});
+
+test("第二级按 usage 校准后的占用整回合裁剪", () => {
+  const entries = runtimeTurns(8);
+  const localTotal = estimateEntryTokenCounts(entries).reduce((sum, count) => sum + count, 0);
+  const baselineTokens = localTotal + 10;
+  const localOnly = dropOldestTurnsForRequest({
+    entries,
+    baselineTokens,
+    protectedMessages: 9,
+  });
+  assert.equal(localOnly.droppedTurnCount, 0, "未校准的本地估算未超初始阈值");
+  const calibrated = dropOldestTurnsForRequest({
+    entries,
+    baselineTokens,
+    protectedMessages: 9,
+    tokenCalibration: { scale: 1.5, fixedLocalTokens: 0 },
+  });
+  assert.equal(calibrated.preTokenCount, Math.ceil(localTotal * 1.5));
+  assert.ok(calibrated.droppedTurnCount > 0, "按 provider 比例折算后需要砍回合");
+  assert.ok(calibrated.postTokenCount <= baselineTokens);
+  const withFixed = dropOldestTurnsForRequest({
+    entries,
+    baselineTokens,
+    protectedMessages: 9,
+    tokenCalibration: { scale: 1.5, fixedLocalTokens: 500 },
+  });
+  assert.equal(withFixed.preTokenCount, Math.ceil((localTotal + 500) * 1.5));
+});
+
+test("usage 校准比例 = 最近请求 provider inputTokens / 该请求投影消息与工具定义的本地估算", async () => {
+  const { estimateToolDefinitionTokens } = await import(
+    "../src/compact/usage-token-calibration.js"
+  );
+  const entries = [
+    { message: { role: "system", content: "系统" } },
+    createRuntimeUserEntry("问题", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry("答", undefined, undefined, undefined, usageTokens(1_000, 20)),
+  ];
+  const tools = [{ name: "Read", description: "读取", inputSchema: {} }];
+  const toolDefinitionLocalTokens = estimateToolDefinitionTokens(tools);
+  const previousLocal =
+    estimateEntryTokenCounts(entries.slice(0, 2)).reduce((sum, count) => sum + count, 0) +
+    toolDefinitionLocalTokens;
+  const { tokenCounts, calibration } = estimateEntryTokenCountsWithUsage(
+    entries,
+    false,
+    toolDefinitionLocalTokens,
+  );
+  assert.ok(calibration);
+  assert.equal(calibration.scale, 1_000 / previousLocal);
+  assert.equal(calibration.fixedLocalTokens, toolDefinitionLocalTokens);
+  assert.equal(tokenCounts.length, entries.length);
+});
+
+test("压缩改写历史后清掉旧 assistant 的 usage 锚点，避免用旧前缀比例继续触发", async () => {
+  const entries = [
+    createRuntimeUserEntry("第一回合", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry(
+      "",
+      [{ id: "t1", name: "Read", input: {} }],
+      undefined,
+      undefined,
+      usageTokens(12_000, 100),
+    ),
+    createRuntimeToolResultEntry("t1", "Read", BIG, false),
+    createRuntimeUserEntry("第二回合", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry("完成"),
+  ];
+  const runtime = compactionRuntime({ protectedMessages: 2, fieldCapChars: CAP }, entries);
+  const result = await runProgrammaticCompaction(runtime, {
+    events: runtime.events,
+    forcedTrigger: "manual",
+    model: { properties: { contextWindow: 1_000_000 } },
+    traceContext: { traceId: "t", turnId: "u" },
+  });
+  assert.equal(result.applied, true);
+  assert.equal(result.truncatedResultCount, 1);
+  for (const entry of runtime.messageHistory.entries) {
+    if (entry.message?.role === "assistant" && entry.tokens) {
+      assert.equal(entry.tokens.input, 0, "写回后的 assistant usage 锚点应清零");
+    }
+  }
 });

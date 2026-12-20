@@ -470,6 +470,18 @@ export function invalidateRuntimeTokenUsage(tokens: TokenUsageInfo): TokenUsageI
   };
 }
 
+/** 压缩改写历史后，旧 assistant 的 usage 不再对应当前前缀；清掉锚点，等下一条响应重新校准。 */
+export function invalidateAssistantTokenUsage(
+  entries: readonly RuntimeMessageEntry[],
+): RuntimeMessageEntry[] {
+  return entries.map((entry) => {
+    if (entry.kind === "attachment" || entry.message.role !== "assistant" || !entry.tokens) {
+      return entry;
+    }
+    return { ...entry, tokens: invalidateRuntimeTokenUsage(entry.tokens) };
+  });
+}
+
 function cloneTokenUsageInfo(tokens: TokenUsageInfo): TokenUsageInfo {
   return {
     ...tokens,

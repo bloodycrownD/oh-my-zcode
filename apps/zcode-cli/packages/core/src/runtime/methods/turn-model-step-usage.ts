@@ -13,10 +13,12 @@ import type { AgentRuntimeInternal } from "../internal.js";
 import type { RegularTurnLoopState } from "./turn-loop-state.js";
 import type { RuntimeMessageEntry } from "../../agent/message-history.js";
 import {
+  findLatestCommittedAssistantUsage,
   persistedTokenUsageBaseline,
-  type PersistedTokenUsageBaseline,
 } from "../../agent/message-history-usage.js";
 import { recordModelUsageFact } from "./usage-observability.js";
+
+export { findLatestCommittedAssistantUsage } from "../../agent/message-history-usage.js";
 
 interface RecordMainTurnModelUsageInput {
   assistantMessageId: MessageId;
@@ -58,18 +60,6 @@ export function querySourceForTask(taskType: AgentRuntimeInternal["config"]["tas
   if (taskType === "workflow_child" || taskType === "nested_workflow_child")
     return "workflow_child";
   return "main_turn";
-}
-
-export function findLatestCommittedAssistantUsage(
-  sourceEntries: readonly (RuntimeMessageEntry | undefined)[],
-): { messageIndex: number; baseline: PersistedTokenUsageBaseline } | undefined {
-  for (let messageIndex = sourceEntries.length - 1; messageIndex >= 0; messageIndex--) {
-    const entry = sourceEntries[messageIndex];
-    if (!entry || entry.kind === "attachment" || entry.message.role !== "assistant") continue;
-    const baseline = persistedTokenUsageBaseline(entry.tokens);
-    if (baseline) return { messageIndex, baseline };
-  }
-  return undefined;
 }
 
 const EMPTY_TOOL_CALL_INPUT_JSON = "{}";
