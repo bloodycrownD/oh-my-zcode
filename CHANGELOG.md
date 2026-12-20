@@ -1,3 +1,9 @@
+## [1.0.5-beta](https://github.com/bloodycrownD/oh-my-zcode/compare/v1.0.4-beta...v1.0.5-beta) (2026-12-20)
+
+### 修复
+
+- **子代理现在按你设置的阈值压缩上下文**：之前子代理没有继承压缩设置，一直按默认的 65% 触发，长任务的子代理上下文涨到四十多万 token 也不压缩。现在子代理与主会话使用同一份压缩设置。
+
 ## [1.0.4-beta](https://github.com/bloodycrownD/oh-my-zcode/compare/v1.0.3-beta...v1.0.4-beta) (2026-12-20)
 
 ### 修复
