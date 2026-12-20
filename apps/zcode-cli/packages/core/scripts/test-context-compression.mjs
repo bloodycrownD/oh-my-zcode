@@ -1118,3 +1118,35 @@ test("压缩改写历史后清掉旧 assistant 的 usage 锚点，避免用旧�
     }
   }
 });
+
+test("子代理运行时继承父会话的压缩配置：阈值按用户设置，而不是默认的 65%", async () => {
+  const { resolveChildContextCompression } = await import(
+    "../src/runtime/methods/subagent.js"
+  );
+  const { resolveContextCompression } = await import(
+    "../src/compact/context-compression-policy.js"
+  );
+  const parent = {
+    contextCompression: {
+      enabled: true,
+      compressThreshold: { value: 30, unit: "percent" },
+      baselineThreshold: { value: 10, unit: "percent" },
+      protectedMessages: 20,
+    },
+  };
+  const child = resolveChildContextCompression(parent);
+  assert.deepEqual(child, parent.contextCompression);
+  // 独立副本：子运行时解析配置不会改写父会话的配置对象。
+  assert.notEqual(child, parent.contextCompression);
+  assert.notEqual(child.compressThreshold, parent.contextCompression.compressThreshold);
+  const childThresholds = resolveContextCompression(child, 1_000_000);
+  assert.equal(childThresholds.compressTokens, 300_000, "子代理按 30% 触发");
+  assert.equal(childThresholds.baselineTokens, 100_000, "子代理按 10% 作初始阈值");
+  assert.equal(
+    resolveContextCompression(undefined, 1_000_000).compressTokens,
+    650_000,
+    "不带配置时是默认的 65%",
+  );
+  // 父会话没有配置项时子代理也不带，沿用默认值。
+  assert.equal(resolveChildContextCompression({}), undefined);
+});

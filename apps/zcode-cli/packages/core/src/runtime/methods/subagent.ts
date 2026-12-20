@@ -27,7 +27,7 @@ import { AgentRuntime } from "../agent-runtime.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import { cloneModelSelection } from "../model-selection.js";
 import { resolveSubagentSelection } from "../helpers/subagent-selection.js";
-import type { AgentRuntimeDeps } from "../types.js";
+import type { AgentRuntimeConfig, AgentRuntimeDeps } from "../types.js";
 import { toMcpToolName } from "../../mcp/index.js";
 import { createBorrowedSubagentMcpAccess } from "../../subagent/borrowed-mcp-port.js";
 import { createSubagentMessageSink } from "../../subagent/message-steering.js";
@@ -55,6 +55,22 @@ import {
   type OfficialCuaPolicy,
 } from "../../subagent/computer-use-policy.js";
 import { computeOfficialCuaServerNames } from "./mcp.js";
+
+/**
+ * 子代理运行时在进程内直接构造，不经过协议的运行时偏好下发；压缩配置必须在这里
+ * 显式继承，否则子代理落到默认的 65%，用户设的阈值对它不生效。
+ */
+export function resolveChildContextCompression(
+  parentConfig: Pick<AgentRuntimeConfig, "contextCompression">,
+): AgentRuntimeConfig["contextCompression"] {
+  const parent = parentConfig.contextCompression;
+  if (!parent) return undefined;
+  return {
+    ...parent,
+    ...(parent.compressThreshold ? { compressThreshold: { ...parent.compressThreshold } } : {}),
+    ...(parent.baselineThreshold ? { baselineThreshold: { ...parent.baselineThreshold } } : {}),
+  };
+}
 
 export function createDefaultSubagentPort(
   this: AgentRuntimeInternal,
@@ -272,6 +288,7 @@ export function createDefaultSubagentPort(
           maxTurns: request.maxTurns ?? this.config.subagents?.maxTurns ?? 4,
           parentSessionId: this.sessionId,
           taskType: "subagent_child",
+          contextCompression: resolveChildContextCompression(this.config),
           // 动态工作流灰度门必须结构性继承：
           // 父会话关着而子代理开着，等于 Agent 工具变成绕过灰度的后门。默认路径（child 继承
           // 父 registry 可见的工具名）本来就够，但**自定义 agent profile 显式写
