@@ -37,7 +37,7 @@ const SELECTION = {
 };
 const KEY = "zcode-v4-composer-drafts:v1:D%3A%5CDev%5Cpixiv";
 
-test("正文为空的输入框不算草稿，即使里面留着模型与模式", () => {
+test("新任务根草稿正文为空时不算草稿，即使里面留着模型与模式", () => {
   storage.clear();
   // 旧版本留下的空草稿：只有空白正文、模型和模式。
   storage.set(
@@ -56,6 +56,20 @@ test("正文为空的输入框不算草稿，即使里面留着模型与模式",
     }),
   );
   assert.equal(readV4ComposerDraft(WS, undefined, "__draft__"), null);
+});
+
+test("已有会话的空输入框仍保留模型与模式，切会话不会被刷成默认模型", () => {
+  storage.clear();
+  persistV4ComposerDraft(WS, undefined, "sess_existing", {
+    text: "",
+    mode: "yolo",
+    modelSelection: SELECTION,
+  });
+  const draft = readV4ComposerDraft(WS, undefined, "sess_existing");
+  assert.ok(draft);
+  assert.equal(draft.text, "");
+  assert.equal(draft.mode, "yolo");
+  assert.deepEqual(draft.modelSelection, SELECTION);
 });
 
 test("有正文的草稿照常读回，模型与模式保留", () => {

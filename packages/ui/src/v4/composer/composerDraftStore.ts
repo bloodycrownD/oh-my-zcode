@@ -74,7 +74,7 @@ function readDraftFile(key: string): V4DraftFile {
     }
     const scopes = Object.fromEntries(
       Object.entries(parsed.scopes).flatMap(([scopeId, value]) => {
-        const draft = readDraft(value);
+        const draft = readDraft(value, scopeId);
         return draft ? [[scopeId, draft]] : [];
       }),
     );
@@ -89,7 +89,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function readDraft(value: unknown): V4ComposerDraft | null {
+function readDraft(value: unknown, scopeId: string): V4ComposerDraft | null {
   if (!isRecord(value) || typeof value.text !== "string") return null;
   const mode = submissionModeSchema.safeParse(value.mode);
   const selection = modelSelectionSchema.safeParse(value.modelSelection);
@@ -114,9 +114,17 @@ function readDraft(value: unknown): V4ComposerDraft | null {
     ["files", "skills", "commands", "subagents", "whiteboards", "sessions", "plugins"].includes(
       String(mention.category),
     );
-  // 正文为空且没有待发内容的不算草稿。空输入框只剩当时显示的模型与模式，而草稿一旦存在就被视为
-  // “已初始化”，默认会话模型不会再套用，这个工作区的新任务会一直停在早先留在输入框里的模型上。
-  if (!value.text.trim() && typeof value.editorStateJson !== "string" && !hasMention) return null;
+  // 只有新任务根草稿在正文为空且没有待发内容时不算草稿：空输入框只剩当时显示的模型与模式，
+  // 而草稿一旦存在就被视为“已初始化”，默认会话模型不会再套用，这个工作区的新任务会一直停在
+  // 早先留在输入框里的模型上。已有会话 scope 的空输入框是发送后的正常状态，必须保留其中的
+  // modelSelection/mode，否则在会话间切换时会丢掉会话自己的选择并回落到默认模型。
+  if (
+    scopeId === V4_DRAFT_SCOPE_ROOT &&
+    !value.text.trim() &&
+    typeof value.editorStateJson !== "string" &&
+    !hasMention
+  )
+    return null;
   return {
     text: value.text,
     ...(typeof value.editorStateJson === "string"
