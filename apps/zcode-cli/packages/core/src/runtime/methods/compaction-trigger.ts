@@ -19,7 +19,7 @@ export interface CompressionTriggerEvaluation {
   tokenCalibration?: TokenEstimateCalibration;
 }
 
-/** 自动路径触发判定：顺序与旧第一级保持一致（强制 > 闲置 > 占用阈值）。 */
+/** 自动路径触发判定：强制 > 占用阈值 > 闲置；同时命中占用与闲置时走完整占用流水线，避免大历史只做步骤 1 后仍超窗。 */
 export function evaluateAutoCompressionTrigger(input: {
   config?: LocalMicrocompactPolicyConfig;
   compression: ResolvedContextCompression;
@@ -45,6 +45,9 @@ export function evaluateAutoCompressionTrigger(input: {
       tokenCalibration,
     };
   }
+  if (estimatedTokenCount >= input.compression.compressTokens) {
+    return { trigger: MicrocompactTrigger.TokenPressure, estimatedTokenCount, tokenCalibration };
+  }
   const idleMinutes = input.compression.policy.idleMinutes;
   if (
     idleMinutes > 0 &&
@@ -55,9 +58,6 @@ export function evaluateAutoCompressionTrigger(input: {
     if (elapsedMs > idleMinutes * 60_000) {
       return { trigger: MicrocompactTrigger.TimeBased, estimatedTokenCount, tokenCalibration };
     }
-  }
-  if (estimatedTokenCount >= input.compression.compressTokens) {
-    return { trigger: MicrocompactTrigger.TokenPressure, estimatedTokenCount, tokenCalibration };
   }
   return undefined;
 }

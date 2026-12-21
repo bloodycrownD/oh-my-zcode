@@ -64,12 +64,13 @@ date: 2026-12-20
 
 - 总开关：`features.compact` 与 `config.compact?.enabled !== false` 与策略 `enabled`（沿用）。
 - **占用触发**（校准后总估算 ≥ `compressThreshold`）：进入完整五级流水线。每步完成后重算估算，`<= baselineThreshold` 立即结束。
-- **闲置触发**（`idleMinutes` 到达，且 `idleMinutes > 0`）：**只执行步骤 1，随后立即结束**（延续 2026-12-19 拍板，不看基线、不执行步骤 2–5、不调用模型）。
+- **闲置触发**（`idleMinutes` 到达，且 `idleMinutes > 0`，且当前总估算未达到 `compressThreshold`）：**只执行步骤 1，随后立即结束**（延续 2026-12-19 拍板，不看基线、不执行步骤 2–5、不调用模型）。若同时达到占用阈值，占用触发优先，走完整五级流水线，避免大历史仅做步骤 1 后仍超窗。
 - **手动 `/compact`**：不看压缩阈值，强制进入完整流水线（步骤 1 强制生效；之后各步按基线判断）；时间线分隔行语义不变。
 - **提示过长恢复**：最多两次尝试（沿用 `MAX_REACTIVE_PROGRAMMATIC_ATTEMPTS = 2`）。第一次强制完整流水线（含步骤 4，若开启）；仍失败时第二次跳过步骤 4、以 `dropAllRemovableTurns = true` 在步骤 5 截到保护区边缘后重试；仍失败才报错。
 - **固定开销超限**：系统提示词 + 全部工具定义的校准估算超过 `baselineThreshold` 时，沿用现有错误（`context_compression_overhead_exceeded`，带 `*Estimate` 字段）。该检查必须在**任何步骤 4 摘要模型调用之前**执行，避免白耗模型请求；请求侧 `applyRequestSideContextCompression` 仍保留同一检查。
 - **请求侧同步压缩** `applyRequestSideContextCompression`：不调用模型；保留固定开销检查、紧急 `dropAllRemovableTurns` 请求副本截断与提示注入；常规步骤 1–5 由异步流水线（`microcompactIfNeeded` / `programmatic-compaction`）负责。
 - **校准**：流水线开始时从最近已提交 assistant 的 provider usage 计算一次 `TokenEstimateCalibration`，五步共用同一 scale；各步写回后继续用该 scale 重算，并在流水线结束/历史替换时 `invalidateAssistantTokenUsage`。步骤 4 摘要请求的 usage 不进入运行历史、不作为主会话校准锚点，单独以 `querySource: "compact"` 记录。
+- **重水合与 rewind 校准（2026-12-21 修复）**：`hydrateMessageHistoryFromSession` 从持久化消息重建运行时（resume、懒历史闸门、rewind、压缩边界重建）时，持久化 assistant 的 provider usage 对应的是当时实际请求前缀；重水合可能恢复未压缩原始历史或按 rewind 切分支，前缀已不同，**不得**继续作为 `TokenEstimateCalibration` 锚点。水合保留 assistant 条目形状但将运行时 `tokens` 清零（`invalidateRuntimeTokenUsage`），原始持久化消息的 `tokens` 不改写；下一次 provider 响应再重新建立锚点。rewind 重建同时清空 `lastAssistantCompletedAtMs`，避免把用户主动回滚后的首轮误判为闲置而只走步骤 1。rewind 后按当前配置重新执行五级流水线即可，不要求与回滚前上下文完全一致；带 `session.revert` 时步骤 4 跳过、步骤 5 走运行时回退路径，下一次 rewind 重新计算。
 - **日志与事件**：步骤 1 沿用 `MicrocompactBoundary` 事件（策略 `local_tool_io_truncate`，不新增契约字段；reasoning 移除统计记日志）；步骤 2/3/4 记 `info/warn` 级 `core.runtime` 日志（事件名含 `compact.tools_removed`、`compact.text_truncated`、`compact.agent_summary.*`）；步骤 4/5 持久化沿用 `CompactBoundary` 与现有 `/compact` 时间线分隔行，不新增 UI 事件类型。
 
 ### 步骤 1：工具字段截断 + 移除保护区外 reasoning
@@ -276,6 +277,7 @@ packages/ui/test/contextCompressionForm.test.ts / contextCompressionUi.test.ts #
 - T-V11 — blocking: yes — 回归与门禁：更新 T-C3/T-C4/T-C9/T-C12/T-C13/T-C14/T-C16 等旧断言以匹配新流程；既有 History/模型折叠/MCP/默认模型测试保持通过；根与 agent 类型检查、lint、i18n parity、零残留门禁、核心/契约/界面/服务/适配相关测试全绿且无新增告警（Step 22/24）。
 - T-V12 — blocking: no — qa: manual_user — 隔离桌面实例验收：AGENT 总结开关与聚合 token 设置保存/重开生效；长会话触发步骤 1–4 并在界面/冷启动保持一致；步骤 3 History 路径可读原文；`/compact`、提示过长恢复、子代理与工作流真实触发五级流程及 AGENT 总结；日志无错误（Step 25）。
 - T-V13 — blocking: yes — 子代理/工作流生效：父配置启用 AGENT 总结并自定义阈值/聚合 token 后，Agent 子代理、legacy/script workflow child、dwf actor 的 child runtime 配置逐字段继承（含两个新字段、独立副本、父缺省则沿用默认）；真实子运行时超阈值实际执行五级流程（含摘要模型请求与步骤 5 兜底），摘要模型经 `createRuntimeModel` 带子 `modelSelection` 且 dwf actor 受 `modelRequestAdmission` 约束；无 History actor 走无路径/无 History 变体且不出现父会话 History 路径；协议 `runtimePreferences` 与 startup inherit strict schema 不丢字段（Step 14/19/23）。
+- T-V14 — blocking: yes — 重水合/rewind 校准：持久化 assistant 带 provider usage 的历史重水合后运行时使用量锚点清零、原始持久化 usage 不变；大历史经 rewind 重建后不再被旧 inputTokens 比例估小，占用触发 `TokenPressure`；占用与闲置同时命中时按占用走完整流水线，仅未达占用阈值时走闲置步骤 1；rewind 重建清空 `lastAssistantCompletedAtMs`。
 
 ## 风险与回滚方案
 

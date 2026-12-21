@@ -267,6 +267,11 @@ function resolveMicrocompactTrigger(input: {
     return input.config.forcedTrigger ?? MicrocompactTrigger.Manual;
   }
 
+  // 占用达到压缩阈值时优先走完整占用流水线；闲置只适用于未达阈值的轻量步骤 1。
+  if (input.thresholdTokens !== undefined && input.estimatedTokenCount >= input.thresholdTokens) {
+    return MicrocompactTrigger.TokenPressure;
+  }
+
   const idleThresholdMinutes = resolveIdleThresholdMinutes(input.config.idleThresholdMinutes);
   if (
     idleThresholdMinutes !== undefined &&
@@ -277,10 +282,6 @@ function resolveMicrocompactTrigger(input: {
     if (elapsedMs > idleThresholdMinutes * 60_000) {
       return MicrocompactTrigger.TimeBased;
     }
-  }
-
-  if (input.thresholdTokens !== undefined && input.estimatedTokenCount >= input.thresholdTokens) {
-    return MicrocompactTrigger.TokenPressure;
   }
 
   return undefined;

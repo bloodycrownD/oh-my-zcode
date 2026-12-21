@@ -735,10 +735,9 @@ async function rebuildConversationDerivedState(
   this.latestConversationMessageId = getLatestActiveSessionMessageId(timelineActiveMessages);
   this.latestAssistantMessageId = latestAssistant?.info.id;
   this.latestAssistantTurnId = latestAssistant?.info.anchor?.turnId as TurnId | undefined;
-  this.lastAssistantCompletedAtMs =
-    latestAssistant && "completed" in latestAssistant.info.time
-      ? latestAssistant.info.time.completed
-      : undefined;
+  // rewind 是用户主动开始的新对话分支，不能沿用旧分支最后一条 assistant 的完成时间，
+  // 否则紧接的请求可能被误判为闲置触发而只执行步骤 1，跳过占用的完整压缩流水线。
+  this.lastAssistantCompletedAtMs = undefined;
   this.messageHistory.setCacheMiss();
   this.mainTurnCacheHitAggregate = mainTurnCacheHitAggregateFromMessages({
     activeMessages,

@@ -28,6 +28,9 @@ const {
 const { resolveContextCompression } = await import("../src/compact/context-compression-policy.js");
 const { maybeLocalMicrocompactRuntimeEntries } = await import("../src/runtime/helpers/compact.js");
 const { microcompactIfNeeded } = await import("../src/runtime/methods/microcompact.js");
+const { evaluateAutoCompressionTrigger } = await import(
+  "../src/runtime/methods/compaction-trigger.js"
+);
 const {
   createRuntimeAssistantEntry,
   createRuntimeToolResultEntry,
@@ -1428,7 +1431,8 @@ test("自动路径闲置触发只做步骤 1，不执行步骤 2 的工具记录
   const context = {
     events,
     turnTraceContext: { traceId: "t", turnId: "u" },
-    model: { properties: { contextWindow: 1_000, supportsMidConversationSystem: false } },
+    // 窗口足够大，让占用低于压缩阈值；本用例只验证闲置触发路径。
+    model: { properties: { contextWindow: 20_000, supportsMidConversationSystem: false } },
     modelStepIndex: 0,
     phase: "mid_turn",
     turnRequestState: { entries: runtime.messageHistory.entries, outputTokenContinuationCount: 0 },
@@ -2147,4 +2151,103 @@ test("流水线步骤4：系统提示词加工具定义超过初始阈值时抛�
     (error) => error.context?.providerCode === "context_compression_overhead_exceeded",
   );
   assert.equal(persisted.length, 4, "固定开销检查失败不改持久化");
+});
+
+test("闲置且占用达到压缩阈值时按占用触发，不退回仅步骤 1 的闲置路径", () => {
+  const entries = [
+    createRuntimeUserEntry("u1", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry("", [{ id: "c1", name: "Read", input: { content: BIG } }]),
+    createRuntimeToolResultEntry("c1", "Read", BIG, false),
+    createRuntimeUserEntry("u2", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry("done"),
+  ];
+  const compression = resolveContextCompression({ idleMinutes: 60 }, 1_000);
+  const evaluation = evaluateAutoCompressionTrigger({
+    compression,
+    entries,
+    tools: [{ name: "History" }],
+    lastAssistantCompletedAtMs: Date.now() - 61 * 60_000,
+  });
+  assert.equal(evaluation?.trigger, MicrocompactTrigger.TokenPressure);
+
+  const small = evaluateAutoCompressionTrigger({
+    compression,
+    entries: [createRuntimeUserEntry("hi", realUserRuntimeMetadata())],
+    tools: [],
+    lastAssistantCompletedAtMs: Date.now() - 61 * 60_000,
+  });
+  assert.equal(small?.trigger, MicrocompactTrigger.TimeBased);
+});
+
+test("重水合清除持久化 assistant usage 锚点，避免 rewind 后把大历史估小并跳过压缩", async () => {
+  const { MessageHistoryImpl } = await import("../src/agent/message-history.js");
+  const { hydrateMessageHistoryFromSession } = await import(
+    "../src/agent/session-history-hydrator.js"
+  );
+  const sessionId = "sess_rewind_stale_usage";
+  const now = Date.now();
+  const mkUser = (id, text) => ({
+    info: { id, sessionID: sessionId, role: "user", time: { created: now } },
+    parts: [{ id: `p_${id}`, sessionID: sessionId, messageID: id, type: "text", text }],
+  });
+  const mkAssistant = (id, text, tokens) => ({
+    info: {
+      id,
+      sessionID: sessionId,
+      role: "assistant",
+      time: { created: now, completed: now },
+      modelId: "m",
+      providerId: "p",
+      ...(tokens ? { tokens } : {}),
+    },
+    parts: [{ id: `p_${id}`, sessionID: sessionId, messageID: id, type: "text", text }],
+  });
+  const staleTokens = {
+    input: 50,
+    output: 10,
+    total: 60,
+    reasoning: 0,
+    cache: { read: 0, write: 0 },
+  };
+  const persisted = [];
+  for (let index = 0; index < 8; index += 1) {
+    persisted.push(
+      mkUser(`u${index}`, "x".repeat(500)),
+      mkAssistant(`a${index}`, "x".repeat(500), index === 7 ? staleTokens : undefined),
+    );
+  }
+  const history = new MessageHistoryImpl();
+  await hydrateMessageHistoryFromSession({
+    artifactStore: undefined,
+    history,
+    messages: persisted,
+  });
+  const entries = history.borrowReadOnlyRuntimeEntries();
+  const assistantEntries = entries.filter(
+    (entry) => entry.kind !== "attachment" && entry.message.role === "assistant",
+  );
+  assert.ok(assistantEntries.length > 0);
+  assert.ok(
+    assistantEntries.every((entry) => !entry.tokens || entry.tokens.input === 0),
+    "重水合后 assistant usage 清零，不再充当旧分支校准锚点",
+  );
+  assert.equal(persisted.at(-1).info.tokens.input, 50, "原始持久化消息的 usage 不被改写");
+
+  const compression = resolveContextCompression(
+    {
+      compressThreshold: { value: 65, unit: "percent" },
+      baselineThreshold: { value: 30, unit: "percent" },
+      protectedMessages: 2,
+      fieldCapChars: 200,
+    },
+    1_000,
+  );
+  const evaluation = evaluateAutoCompressionTrigger({
+    compression,
+    entries,
+    tools: [{ name: "History" }],
+    lastAssistantCompletedAtMs: Date.now(),
+  });
+  assert.equal(evaluation?.tokenCalibration, undefined, "不再使用旧 usage 计算校准比例");
+  assert.equal(evaluation?.trigger, MicrocompactTrigger.TokenPressure);
 });

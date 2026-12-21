@@ -27,6 +27,7 @@ import {
 import { persistedTokenUsageBaseline } from "./message-history-usage.js";
 import {
   compactSummaryRuntimeMetadata,
+  invalidateRuntimeTokenUsage,
   isKnownSystemReminderSource,
   legacySyntheticRuntimeMetadata,
   realUserRuntimeMetadata,
@@ -124,8 +125,10 @@ export async function hydrateMessageHistoryFromSession(input: {
     const text = assistantTextFromParts(parts);
     const reasoning = assistantReasoningFromParts(parts);
     const toolParts = selectToolPartsForHistory(parts.filter(isToolPart));
-    // live history 会保留带合法 provider usage 的空 assistant 作为估算锚点，
-    // 旧 hydration 却无条件丢弃它，导致重启前后的 context estimate 不一致。
+    // 保留带合法 provider usage 的空 assistant 的消息形状；usage 本身不再作为校准锚点：
+    // 持久化 usage 对应当时实际发送的前缀，而重水合会丢失只存在内存里的步骤 1–3 压缩
+    //（或按 rewind 切分支），前缀已经不同。继续拿旧 inputTokens 校准会把大历史估小、
+    // 跳过自动压缩；清零后等下一次 provider 响应重新建立锚点。
     if (
       text.trim().length === 0 &&
       reasoning.length === 0 &&
@@ -148,7 +151,7 @@ export async function hydrateMessageHistoryFromSession(input: {
       message.info.modelId && message.info.providerId
         ? { modelId: message.info.modelId, providerId: message.info.providerId }
         : undefined,
-      message.info.tokens,
+      message.info.tokens ? invalidateRuntimeTokenUsage(message.info.tokens) : undefined,
       message.info.id,
     );
     appliedMessageCount++;
