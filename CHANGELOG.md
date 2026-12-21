@@ -1,3 +1,9 @@
+## [1.0.7-beta](https://github.com/bloodycrownD/oh-my-zcode/compare/v1.0.6-beta...v1.0.7-beta) (2026-12-21)
+
+### 修复
+
+- **老会话之间切换时模型不再被重置成默认模型**：之前“正文为空的输入框不算草稿”的规则也会作用于已有会话，切换到空输入框的老会话时会丢掉该会话上次使用的模型并回到默认模型；现在这条规则只影响新任务输入框，已有会话切换会保留各自的模型和模式。
+
 ## [1.0.6-beta](https://github.com/bloodycrownD/oh-my-zcode/compare/v1.0.5-beta...v1.0.6-beta) (2026-12-20)
 
 ### 新增
