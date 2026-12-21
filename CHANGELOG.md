@@ -1,3 +1,9 @@
+## [1.0.8-beta](https://github.com/bloodycrownD/oh-my-zcode/compare/v1.0.7-beta...v1.0.8-beta) (2026-12-21)
+
+### 修复
+
+- **rewind 回滚后长会话不再连续报输出超限**：回滚并重新发送时，旧分支最后一次请求的服务商用量不再拿来校准恢复出来的历史；恢复出的未压缩长历史会按真实占用重新触发自动压缩，而不是被旧用量比例估小后跳过。占用达到压缩阈值时也优先执行完整压缩流程，不再因闲置触发只做工具截断。修复了回滚后请求连续超出上下文窗口、最终被显示成“The model's response exceeded the output token maximum.”的问题。
+
 ## [1.0.7-beta](https://github.com/bloodycrownD/oh-my-zcode/compare/v1.0.6-beta...v1.0.7-beta) (2026-12-21)
 
 ### 修复
