@@ -3,6 +3,7 @@ import {
   systemReminderAttachmentEntry,
 } from "../agent/message-history.js";
 import type { RuntimeMessageEntry } from "../agent/message-history.js";
+import { persistedTokenUsageBaseline } from "../agent/message-history-usage.js";
 import { buildProviderRequestMessages } from "../runtime/helpers/provider-request-messages.js";
 import { estimateMessageTokens } from "./manual.js";
 import {
@@ -63,7 +64,9 @@ export function dropOldestTurnsForRequest(input: DropOldestTurnsInput): DropOlde
 
   const scale = calibration?.scale ?? 1;
   // 有 usage 校准比例时按浮点比例累减（包括工具定义固定开销），最后再取整上报。
-  let total = calibration ? (localPreTokenCount + calibration.fixedLocalTokens) * scale : localPreTokenCount;
+  let total = calibration
+    ? (localPreTokenCount + calibration.fixedLocalTokens) * scale
+    : localPreTokenCount;
   let cutEnd = droppable.first;
   let droppedAssistantCount = 0;
   let droppedUserCount = 0;
@@ -82,7 +85,11 @@ export function dropOldestTurnsForRequest(input: DropOldestTurnsInput): DropOlde
   // 截断点落在工具结果上：退回到它所属的 assistant 消息，整体保留（中间的附件与 system 不算）。
   while (cutEnd > droppable.first) {
     const entry = input.entries[cutEnd]!;
-    if (!isRuntimeAttachmentEntry(entry) && entry.message.role !== "system" && entry.message.role !== "tool")
+    if (
+      !isRuntimeAttachmentEntry(entry) &&
+      entry.message.role !== "system" &&
+      entry.message.role !== "tool"
+    )
       break;
     cutEnd -= 1;
   }
@@ -123,7 +130,9 @@ function resolveDroppableRange(
 }
 
 /** 参与截断与保护区计数的条目：非附件、非 system 的消息；返回它的角色，其余返回 undefined。 */
-function cuttableMessageRole(entry: RuntimeMessageEntry): "user" | "assistant" | "tool" | undefined {
+function cuttableMessageRole(
+  entry: RuntimeMessageEntry,
+): "user" | "assistant" | "tool" | undefined {
   if (isRuntimeAttachmentEntry(entry) || entry.message.role === "system") return undefined;
   return entry.message.role;
 }
@@ -183,23 +192,43 @@ export function estimateEntryTokenCountsWithUsage(
     applyCacheControl: false,
     useMidConversationSystem,
   });
+  // 没有来源条目的投影消息（提醒、通知等附件单独渲染出的消息）记到不可截断的前缀条目上。
+  // 校准比例的分母是投影消息总和，逐条目总和必须与它相等；之前这部分只进分母不进分子，
+  // 估算值会被压低「提醒类内容占比」，真实用量越过触发线后压缩迟迟不触发。
+  const unattributedSinkIndex = entries.findIndex(
+    (entry) => isRuntimeAttachmentEntry(entry) || entry.message.role === "system",
+  );
+  const sinkIndex = unattributedSinkIndex >= 0 ? unattributedSinkIndex : 0;
   const messageTokenCounts: number[] = [];
   projection.messages.forEach((message, index) => {
     const messageTokens = estimateMessageTokens([message]);
     messageTokenCounts.push(messageTokens);
     const source = projection.sourceEntries[index];
-    if (!source) return;
-    const entryIndex = entryIndexes.get(source);
-    if (entryIndex === undefined) return;
-    counts[entryIndex] += messageTokens;
+    const entryIndex = source ? entryIndexes.get(source) : undefined;
+    counts[entryIndex ?? sinkIndex] += messageTokens;
   });
+  let anchorProjectionIndex: number | undefined;
+  let anchorInputTokens: number | undefined;
+  for (let index = projection.sourceEntries.length - 1; index >= 0; index -= 1) {
+    const source = projection.sourceEntries[index];
+    // 条目下标与投影下标并不总是一一对应，锚点必须按投影位置来切「上次请求的本地量」。
+    if (!source || isRuntimeAttachmentEntry(source) || source.message.role !== "assistant")
+      continue;
+    const baseline = persistedTokenUsageBaseline(source.tokens);
+    if (!baseline) continue;
+    anchorProjectionIndex = index;
+    anchorInputTokens = baseline.inputTokens;
+    break;
+  }
   const calibration =
-    toolDefinitionLocalTokens === undefined
+    toolDefinitionLocalTokens === undefined || anchorProjectionIndex === undefined
       ? undefined
       : resolveTokenEstimateCalibration({
           projection,
           toolDefinitionLocalTokens,
           messageTokenCounts,
+          anchorProjectionIndex,
+          anchorInputTokens,
         });
   return { tokenCounts: counts, calibration };
 }

@@ -804,6 +804,8 @@ export const SESSION_ENTRY_TARGET_COMPLETION_VERIFICATION =
 export const SESSION_ENTRY_BASH_SHELL_SELECTION = "runtime/bash_shell_selection" as const;
 export const SESSION_ENTRY_MODEL_SELECTION = "runtime/model_selection" as const;
 export const SESSION_ENTRY_EXECUTION_STATE = "runtime/execution_state" as const;
+/** 上下文占用估算的 usage 校准比例缓存：回滚/恢复后没有新鲜锚点时沿用，避免退回未校准的本地估算。 */
+export const SESSION_ENTRY_CONTEXT_TOKEN_CALIBRATION = "runtime/context_token_calibration" as const;
 export const SESSION_ENTRY_USER_INPUT_AUTO_RESOLUTION =
   "runtime/user_input_auto_resolution" as const;
 export const SESSION_ENTRY_WORKSPACE_CHECKPOINT = "runtime/workspace_checkpoint" as const;
@@ -814,6 +816,7 @@ export const SESSION_ENTRY_TYPES = [
   SESSION_ENTRY_BASH_SHELL_SELECTION,
   SESSION_ENTRY_MODEL_SELECTION,
   SESSION_ENTRY_EXECUTION_STATE,
+  SESSION_ENTRY_CONTEXT_TOKEN_CALIBRATION,
   SESSION_ENTRY_USER_INPUT_AUTO_RESOLUTION,
   SESSION_ENTRY_WORKSPACE_CHECKPOINT,
   SESSION_ENTRY_WORKSPACE_FILE_REWIND,

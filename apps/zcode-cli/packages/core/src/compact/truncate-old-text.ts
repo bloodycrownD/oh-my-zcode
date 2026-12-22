@@ -1,7 +1,4 @@
-import type {
-  RuntimeMessageEntry,
-  RuntimeMessageMessageEntry,
-} from "../agent/message-history.js";
+import type { RuntimeMessageEntry, RuntimeMessageMessageEntry } from "../agent/message-history.js";
 
 export const MESSAGE_TEXT_TRUNCATION_MARK = "[消息文本已截断";
 
@@ -49,18 +46,17 @@ export function visibleTextContent(entry: RuntimeMessageEntry): string {
   return visibleTextContentRaw(entry);
 }
 
+/**
+ * 步骤 3 截断后追加在可见文本末尾的后缀。只有以此结尾才算「已截断」：之前按「正文任意位置包含
+ * 标记」判定，原文里只要提到这句话（例如讨论压缩功能的对话、贴进来的规格文档）就会被当成
+ * 已截断而整条跳过，超长消息一直留在上下文里。
+ */
+const MESSAGE_TEXT_TRUNCATION_SUFFIX_PATTERN =
+  /\n\[消息文本已截断：原长 \d+ 字符，更多内容(?:请使用 History 工具读取 \S+|不在上下文中)\]$/;
+
 export function hasMessageTextTruncationMark(entry: RuntimeMessageEntry): boolean {
   if (entry.kind === "attachment") return false;
-  const content = entry.message.content;
-  if (typeof content === "string") return content.includes(MESSAGE_TEXT_TRUNCATION_MARK);
-  return content.some(
-    (block) =>
-      block &&
-      typeof block === "object" &&
-      "type" in block &&
-      block.type === "text" &&
-      block.text.includes(MESSAGE_TEXT_TRUNCATION_MARK),
-  );
+  return MESSAGE_TEXT_TRUNCATION_SUFFIX_PATTERN.test(visibleTextContentRaw(entry));
 }
 
 export function isMessageTextTruncatable(entry: RuntimeMessageEntry, capChars: number): boolean {
@@ -106,7 +102,10 @@ export function truncateMessageText(input: {
   const content = entry.message.content;
   if (typeof content === "string") {
     return {
-      entry: { ...entry, message: { ...entry.message, content: content.slice(0, capChars) + suffix } },
+      entry: {
+        ...entry,
+        message: { ...entry.message, content: content.slice(0, capChars) + suffix },
+      },
       changed: true,
       originalLength,
     };

@@ -1,4 +1,5 @@
 import { DEFAULT_ZCODE_MODEL_CONTEXT_BUDGET_STRATEGY, resolveExecutionState } from "@zcode/shared";
+import type { TokenCalibrationCache } from "../compact/usage-token-calibration.js";
 import type { BackgroundBashOutputResult } from "@zcode/shared";
 import {
   createDenyPermissionBroker,
@@ -206,6 +207,7 @@ export class AgentRuntime {
   };
   private currentTurnFileChanges: RuntimeTurnFileChangeMap = new Map();
   private lastAssistantCompletedAtMs?: number;
+  private contextTokenCalibrationCache?: TokenCalibrationCache;
   private lastEmittedLocalDate?: string;
   private autoCompactConsecutiveFailures = 0;
   private runtimeCommandQueue: RuntimeCommandQueue;

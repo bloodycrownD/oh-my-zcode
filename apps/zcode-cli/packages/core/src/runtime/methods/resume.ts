@@ -27,6 +27,7 @@ import type {
   ToolSchedule,
 } from "../deps.js";
 import { getLatestActiveSessionMessageId } from "../helpers/index.js";
+import { loadContextTokenCalibrationCache } from "./context-token-calibration-cache.js";
 import type { ResumeSessionOptions, ResumeSessionResult } from "../types.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import {
@@ -198,6 +199,8 @@ export async function resumeFromStore(
     latestAssistant && "completed" in latestAssistant.info.time
       ? latestAssistant.info.time.completed
       : undefined;
+  // 水合会清掉条目上的 usage，恢复后的第一轮没有新鲜锚点；读回该会话保存过的校准比例。
+  await loadContextTokenCalibrationCache(this);
 
   await restoreWorkspaceCheckpointEntries(this, traceContext);
   await restoreWorkspaceFileRewindEntries(this, traceContext);

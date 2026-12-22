@@ -278,6 +278,11 @@ packages/ui/test/contextCompressionForm.test.ts / contextCompressionUi.test.ts #
 - T-V12 — blocking: no — qa: manual_user — 隔离桌面实例验收：AGENT 总结开关与聚合 token 设置保存/重开生效；长会话触发步骤 1–4 并在界面/冷启动保持一致；步骤 3 History 路径可读原文；`/compact`、提示过长恢复、子代理与工作流真实触发五级流程及 AGENT 总结；日志无错误（Step 25）。
 - T-V13 — blocking: yes — 子代理/工作流生效：父配置启用 AGENT 总结并自定义阈值/聚合 token 后，Agent 子代理、legacy/script workflow child、dwf actor 的 child runtime 配置逐字段继承（含两个新字段、独立副本、父缺省则沿用默认）；真实子运行时超阈值实际执行五级流程（含摘要模型请求与步骤 5 兜底），摘要模型经 `createRuntimeModel` 带子 `modelSelection` 且 dwf actor 受 `modelRequestAdmission` 约束；无 History actor 走无路径/无 History 变体且不出现父会话 History 路径；协议 `runtimePreferences` 与 startup inherit strict schema 不丢字段（Step 14/19/23）。
 - T-V14 — blocking: yes — 重水合/rewind 校准：持久化 assistant 带 provider usage 的历史重水合后运行时使用量锚点清零、原始持久化 usage 不变；大历史经 rewind 重建后不再被旧 inputTokens 比例估小，占用触发 `TokenPressure`；占用与闲置同时命中时按占用走完整流水线，仅未达占用阈值时走闲置步骤 1；rewind 重建清空 `lastAssistantCompletedAtMs`。
+- T-V15 — blocking: yes — 校准口径：提醒/通知等附件渲染出的投影消息没有来源条目，它们的本地量必须计入逐条目总量（记到不可截断的前缀条目上），保证逐条目总和等于投影总和；锚点按投影下标切「上次请求的本地量」；有新鲜 usage 锚点时校准后的估算不低于锚点请求的真实 inputTokens（修复前该用例失败：逐条目总量 37039 < 投影总量 37559，估算被压低提醒类占比，真实用量越过触发线后迟迟不触发）。
+- T-V16 — blocking: yes — 校准比例缓存：缓存按「模型标识 + 工具定义指纹」记录；没有新鲜锚点时沿用缓存比例，且只允许把估算抬高（缓存比例把估算压到本地估算以下时退回本地估算）；换模型不沿用；工具集与保存时不同（冷启动时 MCP 握手超时、插件增减）仍沿用比例，固定开销换成当前工具定义的本地估算；无锚点无缓存时按本地估算。
+- T-V17 — blocking: yes — 自动入口缓存行为：每个模型步用新鲜锚点刷新缓存（含模型与工具面键）；回滚/恢复重建后条目没有 usage 时，带缓存的运行时按缓存比例判定并触发 `TokenPressure`，无缓存时按裸估算不触发；缓存按会话条目 `runtime/context_token_calibration` 持久化（变化超过 2% 才落盘），冷启动恢复时读回；触发路径记录 `compact.auto.triggered`（比例、来源、估算相对触发线的比值）。
+- T-V18 — blocking: yes — 步骤 3 幂等判定：只有可见文本以截断后缀（`[消息文本已截断：原长 N 字符，更多内容…]`）结尾才算已截断；正文中间提到标记原文的消息仍可截断，截断后不重复截断。来源：Electron 实测中，正文含这句标记的超长 user 消息被当成已截断整条跳过，真实用量停在触发线之上（166k / 触发线 120k）。
+- T-V19 — blocking: yes — 步骤 5 重建后重跑步骤 1–3：步骤 5 走持久化路径（落截断边界并按冷启动流程重建运行历史）时，对重建出的条目重跑步骤 1–3；重跑不发 `MicrocompactBoundary` 事件、不记逐步日志、步骤 2/3 不按初始阈值提前停止，只记一条 `compact.light_steps.reapplied`。重建后位于保护区内（保护窗口随历史变短而后移覆盖到）的条目保持原样，与冷启动后的状态一致。无会话库的运行时回退路径不重建，也不重跑。来源：Electron 实测中步骤 2 移除的工具记录在步骤 5 之后回到请求里；步骤 1–3 抽到 `compaction-light-steps.ts`，正常流程与重跑共用同一实现。
 
 ## 风险与回滚方案
 

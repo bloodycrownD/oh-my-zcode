@@ -1,4 +1,5 @@
 import { PermissionService, ToolScheduler } from "./deps.js";
+import type { TokenCalibrationCache } from "../compact/usage-token-calibration.js";
 import type {
   Logger,
   ModelSelection,
@@ -142,6 +143,8 @@ export interface AgentRuntimeInternal
   mainTurnCacheHitAggregate: MainTurnCacheHitAggregate;
   currentTurnFileChanges: RuntimeTurnFileChangeMap;
   lastAssistantCompletedAtMs?: number;
+  /** 上下文占用估算的 usage 校准比例缓存；回滚/恢复后没有新鲜锚点时沿用。 */
+  contextTokenCalibrationCache?: TokenCalibrationCache;
   lastEmittedLocalDate?: string;
   autoCompactConsecutiveFailures: number;
   runtimeCommandQueue: RuntimeCommandQueue;

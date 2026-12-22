@@ -55,6 +55,8 @@ export interface CompactTruncationOutcome {
   postTokenCount: number;
   summaryMessageId?: MessageId;
   noticeText: string;
+  /** 走了持久化路径：边界已落库，entries 是按冷启动流程从原始消息重建的，不是入参裁剪后的结果。 */
+  rebuiltFromStore?: boolean;
 }
 
 export interface CompactTruncationOptions {
@@ -233,6 +235,7 @@ export async function truncateOldestTurns(
     postTokenCount,
     summaryMessageId,
     noticeText,
+    rebuiltFromStore: true,
   };
 }
 
@@ -282,9 +285,7 @@ async function loadPersistedCut(
   ]);
   // 带分支回退记录的会话，保留段与分支的交互没有验证过，先不动它的历史。
   if (session?.revert) return undefined;
-  const active = activeSessionMessages(messages ?? []).filter(
-    isCompactPreservableSessionMessage,
-  );
+  const active = activeSessionMessages(messages ?? []).filter(isCompactPreservableSessionMessage);
   const tokenScale = limits.tokenScale ?? 1;
   const extraTokens = (limits.extraLocalTokens ?? 0) * tokenScale;
   if (active.length === 0) {
@@ -328,7 +329,9 @@ function persistedTokens(messages: readonly MessageWithParts[]): number {
         const state = (part.state ?? {}) as Record<string, unknown>;
         tokens += estimateTokens(JSON.stringify(state.input ?? ""));
         const output = state.output;
-        tokens += estimateTokens(typeof output === "string" ? output : JSON.stringify(output ?? ""));
+        tokens += estimateTokens(
+          typeof output === "string" ? output : JSON.stringify(output ?? ""),
+        );
       }
     }
   }
