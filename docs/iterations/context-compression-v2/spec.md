@@ -70,6 +70,7 @@ date: 2026-12-20
 - **固定开销超限**：系统提示词 + 全部工具定义的校准估算超过 `baselineThreshold` 时，沿用现有错误（`context_compression_overhead_exceeded`，带 `*Estimate` 字段）。该检查必须在**任何步骤 4 摘要模型调用之前**执行，避免白耗模型请求；请求侧 `applyRequestSideContextCompression` 仍保留同一检查。
 - **请求侧同步压缩** `applyRequestSideContextCompression`：不调用模型；保留固定开销检查、紧急 `dropAllRemovableTurns` 请求副本截断与提示注入；常规步骤 1–5 由异步流水线（`microcompactIfNeeded` / `programmatic-compaction`）负责。
 - **校准**：流水线开始时从最近已提交 assistant 的 provider usage 计算一次 `TokenEstimateCalibration`，五步共用同一 scale；各步写回后继续用该 scale 重算，并在流水线结束/历史替换时 `invalidateAssistantTokenUsage`。步骤 4 摘要请求的 usage 不进入运行历史、不作为主会话校准锚点，单独以 `querySource: "compact"` 记录。
+- **校准比例的合理区间与离群丢弃（2026-12-26 修复）**：比例只在分子分母对应同一份内容时成立。服务商在自己服务器上执行内置工具时，会把内部多轮循环的 token 一并计入 `inputTokens`，而请求内容本身没有变，比例随即失真（实测某会话一次请求的 inputTokens 从约 3.3 万涨到 15.7 万，比例被放大到 3.23；同一用户其余 51 个会话的比例都落在 0.77–0.92）。新鲜锚点算出的比例超出 `[TOKEN_CALIBRATION_SCALE_MIN, TOKEN_CALIBRATION_SCALE_MAX]`（`[0.34, 1.5]`）时整份丢弃：本次估算退回缓存比例或本地估算，也不写入比例缓存；已持久化的缓存比例落在区间外同样不沿用，避免异常值在重启后继续生效。请求侧固定开销检查与触发判定共用这一规则。被丢弃时记一条 `context_token_calibration.anchor_rejected`（warn，带比例与区间）。区间只拦截明显异常；服务商侧只多执行一轮内置工具时的轻度放大仍可能落在区间内，精确的做法是不把这类响应用作锚点，本次未做。
 - **重水合与 rewind 校准（2026-12-21 修复）**：`hydrateMessageHistoryFromSession` 从持久化消息重建运行时（resume、懒历史闸门、rewind、压缩边界重建）时，持久化 assistant 的 provider usage 对应的是当时实际请求前缀；重水合可能恢复未压缩原始历史或按 rewind 切分支，前缀已不同，**不得**继续作为 `TokenEstimateCalibration` 锚点。水合保留 assistant 条目形状但将运行时 `tokens` 清零（`invalidateRuntimeTokenUsage`），原始持久化消息的 `tokens` 不改写；下一次 provider 响应再重新建立锚点。rewind 重建同时清空 `lastAssistantCompletedAtMs`，避免把用户主动回滚后的首轮误判为闲置而只走步骤 1。rewind 后按当前配置重新执行五级流水线即可，不要求与回滚前上下文完全一致；带 `session.revert` 时步骤 4 跳过、步骤 5 走运行时回退路径，下一次 rewind 重新计算。
 - **日志与事件**：步骤 1 沿用 `MicrocompactBoundary` 事件（策略 `local_tool_io_truncate`，不新增契约字段；reasoning 移除统计记日志）；步骤 2/3/4 记 `info/warn` 级 `core.runtime` 日志（事件名含 `compact.tools_removed`、`compact.text_truncated`、`compact.agent_summary.*`）；步骤 4/5 持久化沿用 `CompactBoundary` 与现有 `/compact` 时间线分隔行，不新增 UI 事件类型。
 
@@ -283,6 +284,8 @@ packages/ui/test/contextCompressionForm.test.ts / contextCompressionUi.test.ts #
 - T-V17 — blocking: yes — 自动入口缓存行为：每个模型步用新鲜锚点刷新缓存（含模型与工具面键）；回滚/恢复重建后条目没有 usage 时，带缓存的运行时按缓存比例判定并触发 `TokenPressure`，无缓存时按裸估算不触发；缓存按会话条目 `runtime/context_token_calibration` 持久化（变化超过 2% 才落盘），冷启动恢复时读回；触发路径记录 `compact.auto.triggered`（比例、来源、估算相对触发线的比值）。
 - T-V18 — blocking: yes — 步骤 3 幂等判定：只有可见文本以截断后缀（`[消息文本已截断：原长 N 字符，更多内容…]`）结尾才算已截断；正文中间提到标记原文的消息仍可截断，截断后不重复截断。来源：Electron 实测中，正文含这句标记的超长 user 消息被当成已截断整条跳过，真实用量停在触发线之上（166k / 触发线 120k）。
 - T-V19 — blocking: yes — 步骤 5 重建后重跑步骤 1–3：步骤 5 走持久化路径（落截断边界并按冷启动流程重建运行历史）时，对重建出的条目重跑步骤 1–3；重跑不发 `MicrocompactBoundary` 事件、不记逐步日志、步骤 2/3 不按初始阈值提前停止，只记一条 `compact.light_steps.reapplied`。重建后位于保护区内（保护窗口随历史变短而后移覆盖到）的条目保持原样，与冷启动后的状态一致。无会话库的运行时回退路径不重建，也不重跑。来源：Electron 实测中步骤 2 移除的工具记录在步骤 5 之后回到请求里；步骤 1–3 抽到 `compaction-light-steps.ts`，正常流程与重跑共用同一实现。
+
+- T-V20 — blocking: yes — 校准比例离群丢弃：新鲜锚点算出的比例超出 `[0.34, 1.5]` 时不产生校准（估算退回缓存比例或本地估算）、不刷新比例缓存，并记 `context_token_calibration.anchor_rejected`；区间内的比例照常使用。缓存里的比例落在区间外时不沿用（换回本地估算），修复前持久化的异常比例（3.23）在重启后不再把固定开销放大到超过初始阈值。来源：sess_091f10a8 中服务商侧执行内置工具后比例被放大到 3.23，系统提示词与工具定义的估算被乘到 115,766，超过初始阈值 100,000，会话每一轮都直接失败。
 
 ## 风险与回滚方案
 

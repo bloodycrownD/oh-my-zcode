@@ -2,6 +2,8 @@ import { SESSION_ENTRY_CONTEXT_TOKEN_CALIBRATION } from "@zcode/contracts";
 import type { ModelToolContract } from "@zcode/contracts";
 import type { AgentRuntimeInternal } from "../internal.js";
 import {
+  TOKEN_CALIBRATION_SCALE_MAX,
+  TOKEN_CALIBRATION_SCALE_MIN,
   tokenCalibrationCacheKey,
   type TokenCalibrationCache,
   type TokenCalibrationCacheKey,
@@ -100,5 +102,24 @@ export function currentTokenCalibrationCacheKey(
     providerId: model.providerId,
     modelId: model.modelId,
     tools,
+  });
+}
+
+/**
+ * 新鲜锚点的比例落在合理区间外被丢弃时留一条 warn：比例和区间不是 token 数，不会被日志脱敏，
+ * 事后能据此判断「估算突然偏高/偏低」是不是 usage 与请求内容不再对应。
+ */
+export function logRejectedTokenCalibrationScale(
+  logger: { warn: (message: string, context?: Record<string, unknown>) => void } | undefined,
+  traceContext: Record<string, unknown>,
+  scale: number,
+): void {
+  logger?.warn("Context token calibration anchor rejected", {
+    ...traceContext,
+    event: "context_token_calibration.anchor_rejected",
+    module: "core.runtime",
+    calibrationScale: Number(scale.toFixed(4)),
+    scaleMax: TOKEN_CALIBRATION_SCALE_MAX,
+    scaleMin: TOKEN_CALIBRATION_SCALE_MIN,
   });
 }

@@ -102,10 +102,12 @@ export function resolveInitialCalibration(
   entries: readonly RuntimeMessageEntry[],
   useMidConversationSystem: boolean | undefined,
   tools: readonly ModelToolContract[],
+  onCalibrationRejected?: (scale: number) => void,
 ): ReturnType<typeof estimateEntryTokenCountsWithUsage> {
   return estimateEntryTokenCountsWithUsage(
     entries,
     useMidConversationSystem,
     estimateToolDefinitionTokens(tools),
+    onCalibrationRejected,
   );
 }

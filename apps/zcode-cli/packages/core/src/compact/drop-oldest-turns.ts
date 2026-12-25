@@ -183,6 +183,7 @@ export function estimateEntryTokenCountsWithUsage(
   entries: readonly RuntimeMessageEntry[],
   useMidConversationSystem: boolean | undefined,
   toolDefinitionLocalTokens?: number,
+  onCalibrationRejected?: (scale: number) => void,
 ): EntryTokenEstimate {
   const entryIndexes = new Map<RuntimeMessageEntry, number>();
   entries.forEach((entry, index) => entryIndexes.set(entry, index));
@@ -229,6 +230,7 @@ export function estimateEntryTokenCountsWithUsage(
           messageTokenCounts,
           anchorProjectionIndex,
           anchorInputTokens,
+          onScaleRejected: onCalibrationRejected,
         });
   return { tokenCounts: counts, calibration };
 }

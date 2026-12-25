@@ -9,6 +9,7 @@ import {
   insertTruncatedNotice,
 } from "../../compact/drop-oldest-turns.js";
 import { resolveContextCompression } from "../../compact/context-compression-policy.js";
+import { logRejectedTokenCalibrationScale } from "./context-token-calibration-cache.js";
 import {
   calibrateLocalTokens,
   estimateToolDefinitionTokens,
@@ -52,6 +53,12 @@ export function applyRequestSideContextCompression(
     requestEntries,
     useMidConversationSystem,
     toolDefinitionLocalTokens,
+    (scale) =>
+      logRejectedTokenCalibrationScale(
+        runtime.logger,
+        traceContextToLogContext(state.turnTraceContext),
+        scale,
+      ),
   );
   const estimatedTokenCount = calibrateLocalTokens(
     entryTokens.reduce((total, count) => total + count, 0),

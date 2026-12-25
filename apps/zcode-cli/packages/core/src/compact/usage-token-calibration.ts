@@ -17,6 +17,24 @@ export interface TokenEstimateProjection {
 }
 
 /**
+ * 校准比例的合理区间。本地估算 = 中文字符×2、其余字符×1 再除以 3，同一模型对同一份内容的
+ * 「真实用量 / 本地估算」是稳定的（实测 51 个会话都落在 0.77–0.92）。超出区间说明分子分母
+ * 已经不对应同一份内容：例如服务商在自己服务器上执行了内置工具，把内部多轮循环的 token 也计进
+ * inputTokens，请求内容没变、用量却翻了近四倍，比例被放大到 3.23。这种比例一旦被采用，固定开销
+ * （系统提示词 + 工具定义）会被同倍放大，直接超过初始阈值，会话每一轮都会失败。
+ */
+export const TOKEN_CALIBRATION_SCALE_MIN = 0.34;
+export const TOKEN_CALIBRATION_SCALE_MAX = 1.5;
+
+export function isTokenCalibrationScaleInBand(scale: number): boolean {
+  return (
+    Number.isFinite(scale) &&
+    scale >= TOKEN_CALIBRATION_SCALE_MIN &&
+    scale <= TOKEN_CALIBRATION_SCALE_MAX
+  );
+}
+
+/**
  * 用最近一次请求的 provider inputTokens 校准本地 token 估算：本地估算只保留相对权重，
  * 全局比例按 usage / 上次请求本地估算 折算。上次请求 = 最近已提交 assistant 之前的投影消息 + 工具定义。
  */
@@ -32,6 +50,8 @@ export function resolveTokenEstimateCalibration(input: {
   anchorProjectionIndex?: number;
   /** anchorProjectionIndex 对应那条 assistant 的 provider inputTokens。 */
   anchorInputTokens?: number;
+  /** 新鲜锚点算出的比例落在合理区间外、被丢弃时回调，入参是被丢弃的比例。 */
+  onScaleRejected?: (scale: number) => void;
 }): TokenEstimateCalibration | undefined {
   const latest =
     input.anchorProjectionIndex === undefined
@@ -50,7 +70,13 @@ export function resolveTokenEstimateCalibration(input: {
   if (inputTokens === undefined || !Number.isFinite(inputTokens) || inputTokens <= 0) {
     return undefined;
   }
-  return { scale: inputTokens / previousPromptLocalTokens, fixedLocalTokens };
+  const scale = inputTokens / previousPromptLocalTokens;
+  // 区间外的比例不采用、也不进缓存：估算退回缓存比例或本地估算。
+  if (!isTokenCalibrationScaleInBand(scale)) {
+    input.onScaleRejected?.(scale);
+    return undefined;
+  }
+  return { scale, fixedLocalTokens };
 }
 
 /** 按 usage 校准比例折算整段上下文的本地估算（消息本地权重 + 工具定义固定权重）。 */
@@ -116,7 +142,8 @@ export function resolveUsableTokenCalibrationCache(
   currentFixedLocalTokens?: number,
 ): TokenEstimateCalibration | undefined {
   if (!cache || cache.modelKey !== key.modelKey) return undefined;
-  if (!Number.isFinite(cache.scale) || cache.scale <= 0) return undefined;
+  // 修复前落盘的异常比例（服务商侧内置工具把 usage 放大）不能在重启后继续沿用。
+  if (!isTokenCalibrationScaleInBand(cache.scale)) return undefined;
   const fixedLocalTokens =
     cache.toolsKey === key.toolsKey ||
     currentFixedLocalTokens === undefined ||

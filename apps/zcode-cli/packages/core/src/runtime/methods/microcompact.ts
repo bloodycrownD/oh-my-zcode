@@ -9,6 +9,7 @@ import {
 } from "./compaction-trigger.js";
 import {
   currentTokenCalibrationCacheKey,
+  logRejectedTokenCalibrationScale,
   refreshContextTokenCalibrationCache,
 } from "./context-token-calibration-cache.js";
 import {
@@ -58,8 +59,17 @@ export async function microcompactIfNeeded(
   const cacheKey = currentTokenCalibrationCacheKey(context.model, tools);
   const freshCalibration = context.force
     ? undefined
-    : resolveInitialCalibration(context.turnRequestState.entries, useMidConversationSystem, tools)
-        .calibration;
+    : resolveInitialCalibration(
+        context.turnRequestState.entries,
+        useMidConversationSystem,
+        tools,
+        (scale) =>
+          logRejectedTokenCalibrationScale(
+            this.logger,
+            traceContextToLogContext(turnTraceContext),
+            scale,
+          ),
+      ).calibration;
   if (freshCalibration) {
     refreshContextTokenCalibrationCache(this, { calibration: freshCalibration, key: cacheKey });
   }

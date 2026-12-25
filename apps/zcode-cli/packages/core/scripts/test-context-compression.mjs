@@ -1038,7 +1038,17 @@ function usageTokens(input, output) {
   };
 }
 
-test("第一级触发按最近一次 provider usage 校准：本地字符估低时仍按真实占用触发", () => {
+test("第一级触发按最近一次 provider usage 校准：本地字符估低时仍按真实占用触发", async () => {
+  const { estimateToolDefinitionTokens } =
+    await import("../src/compact/usage-token-calibration.js");
+  const tools = [{ name: "History", description: "h", inputSchema: {} }];
+  // 锚点请求的本地估算很小，真实用量按 1.45 倍给出（合理区间内）。整段历史本地估算约 6000，
+  // 低于阈值 8000；按比例折算后约 8700，越过阈值。
+  const previousLocal =
+    estimateEntryTokenCounts([
+      { message: { role: "system", content: "系统提示词" } },
+      createRuntimeUserEntry("第一回合" + "p".repeat(3_000), realUserRuntimeMetadata()),
+    ]).reduce((sum, count) => sum + count, 0) + estimateToolDefinitionTokens(tools);
   const entries = [
     { message: { role: "system", content: "系统提示词" } },
     createRuntimeUserEntry("第一回合" + "p".repeat(3_000), realUserRuntimeMetadata()),
@@ -1047,11 +1057,11 @@ test("第一级触发按最近一次 provider usage 校准：本地字符估低�
       undefined,
       undefined,
       undefined,
-      usageTokens(4_000, 150),
+      usageTokens(Math.round(previousLocal * 1.45), 150),
     ),
     createRuntimeUserEntry("第二回合", realUserRuntimeMetadata()),
     createRuntimeAssistantEntry("", [{ id: "t1", name: "Read", input: {} }]),
-    createRuntimeToolResultEntry("t1", "Read", BIG, false),
+    createRuntimeToolResultEntry("t1", "Read", "x".repeat(15_000), false),
     createRuntimeUserEntry("第三回合", realUserRuntimeMetadata()),
     createRuntimeAssistantEntry("", [{ id: "t2", name: "Read", input: {} }]),
     createRuntimeToolResultEntry("t2", "Read", "ok", false),
@@ -1063,7 +1073,6 @@ test("第一级触发按最近一次 provider usage 校准：本地字符估低�
     fieldCapChars: CAP,
     minTokenSavings: 1,
   };
-  const tools = [{ name: "History", description: "h", inputSchema: {} }];
   const calibrated = maybeLocalMicrocompactRuntimeEntries({ config, entries, tools });
   assert.equal(calibrated.decision.reason, "applied");
   assert.equal(calibrated.decision.trigger, MicrocompactTrigger.TokenPressure);
@@ -1114,13 +1123,26 @@ test("usage 校准比例 = 最近请求 provider inputTokens / 该请求投影�
   const previousLocal =
     estimateEntryTokenCounts(entries.slice(0, 2)).reduce((sum, count) => sum + count, 0) +
     toolDefinitionLocalTokens;
+  // 真实用量取本地估算的 0.8 倍：落在合理区间内，比例才会被采用。
+  const anchoredInput = Math.round(previousLocal * 0.8);
+  const anchored = [
+    entries[0],
+    entries[1],
+    createRuntimeAssistantEntry(
+      "答",
+      undefined,
+      undefined,
+      undefined,
+      usageTokens(anchoredInput, 20),
+    ),
+  ];
   const { tokenCounts, calibration } = estimateEntryTokenCountsWithUsage(
-    entries,
+    anchored,
     false,
     toolDefinitionLocalTokens,
   );
   assert.ok(calibration);
-  assert.equal(calibration.scale, 1_000 / previousLocal);
+  assert.equal(calibration.scale, anchoredInput / previousLocal);
   assert.equal(calibration.fixedLocalTokens, toolDefinitionLocalTokens);
   assert.equal(tokenCounts.length, entries.length);
 });
@@ -2454,7 +2476,8 @@ test("T-V15 提醒类内容不再把校准后的估算压低：逐条目总量�
   const { buildProviderRequestMessages } =
     await import("../src/runtime/helpers/provider-request-messages.js");
   const { estimateMessageTokens } = await import("../src/compact/manual.js");
-  const REAL = 200_000;
+  // 锚点请求本地估算约 3.8 万；真实用量 4 万对应约 1.04 的比例，落在合理区间内才会被采用。
+  const REAL = 40_000;
   const entries = reminderHeavyEntries(REAL);
   const toolLocal = 1_000;
   const { tokenCounts, calibration } = estimateEntryTokenCountsWithUsage(entries, false, toolLocal);
@@ -2481,9 +2504,9 @@ test("T-V16 没有新鲜 usage 锚点时沿用校准比例缓存，且只允许�
     await import("../src/compact/usage-token-calibration.js");
   const tools = [{ name: "Read", description: "读取", inputSchema: {} }];
   const key = tokenCalibrationCacheKey({ providerId: "p", modelId: "m", tools });
-  const cache = { ...key, scale: 2, fixedLocalTokens: 500 };
+  const cache = { ...key, scale: 1.4, fixedLocalTokens: 500 };
   assert.deepEqual(resolveUsableTokenCalibrationCache(cache, key), {
-    scale: 2,
+    scale: 1.4,
     fixedLocalTokens: 500,
   });
   assert.equal(
@@ -2493,18 +2516,18 @@ test("T-V16 没有新鲜 usage 锚点时沿用校准比例缓存，且只允许�
   );
   assert.deepEqual(
     resolveUsableTokenCalibrationCache(cache, { ...key, toolsKey: "changed" }, 900),
-    { scale: 2, fixedLocalTokens: 900 },
+    { scale: 1.4, fixedLocalTokens: 900 },
     "工具面变了仍沿用比例，固定开销换成当前值（冷启动时 MCP 握手超时会改工具集）",
   );
   assert.deepEqual(
     resolveUsableTokenCalibrationCache(cache, { ...key, toolsKey: "changed" }),
-    { scale: 2, fixedLocalTokens: 500 },
+    { scale: 1.4, fixedLocalTokens: 500 },
     "不传当前固定开销时沿用缓存里的值",
   );
 
-  // 没有任何带 usage 的 assistant；本地估算约 6.7 万，阈值 10 万。
+  // 没有任何带 usage 的 assistant；本地估算约 8.3 万，阈值 10 万。
   const entries = [
-    createRuntimeUserEntry("x".repeat(200_000), realUserRuntimeMetadata()),
+    createRuntimeUserEntry("x".repeat(250_000), realUserRuntimeMetadata()),
     createRuntimeAssistantEntry("ok"),
   ];
   const compression = {
@@ -2521,7 +2544,7 @@ test("T-V16 没有新鲜 usage 锚点时沿用校准比例缓存，且只允许�
     compression,
     entries,
     tools: [],
-    fallbackCalibration: { scale: 2, fixedLocalTokens: 500 },
+    fallbackCalibration: { scale: 1.4, fixedLocalTokens: 500 },
   });
   assert.equal(raised?.trigger, MicrocompactTrigger.TokenPressure, "缓存比例抬高后触发");
   assert.equal(raised.calibrationFromCache, true);
@@ -2575,10 +2598,10 @@ test("T-V17 自动入口：有新鲜锚点时刷新缓存；回滚重建后没�
     return events;
   };
 
-  // 1) 新鲜锚点：真实用量 29 万，本地估算很低；触发并把比例写进缓存。
+  // 1) 新鲜锚点：真实用量 33 万，本地估算约 23.3 万（比例约 1.4，合理区间内）；触发并把比例写进缓存。
   const anchored = [
-    createRuntimeUserEntry("y".repeat(100_000), realUserRuntimeMetadata()),
-    createRuntimeAssistantEntry("答", undefined, undefined, undefined, usageTokens(290_000, 10)),
+    createRuntimeUserEntry("y".repeat(700_000), realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry("答", undefined, undefined, undefined, usageTokens(330_000, 10)),
     createRuntimeToolResultEntry("k", "Read", "ok", false),
   ];
   const runtimeA = makeRuntime(anchored);
@@ -2587,11 +2610,11 @@ test("T-V17 自动入口：有新鲜锚点时刷新缓存；回滚重建后没�
   const expectedKey = currentTokenCalibrationCacheKey(model, tools);
   assert.equal(key?.modelKey, expectedKey.modelKey);
   assert.equal(key?.toolsKey, expectedKey.toolsKey);
-  assert.ok(key.scale > 2, "缓存保存的是刚算出的比例");
+  assert.ok(key.scale > 1.3 && key.scale < 1.5, "缓存保存的是刚算出的比例");
 
-  // 2) 回滚重建：条目上没有 usage，内容是压缩前的原始历史；裸估算低于 30 万阈值。
+  // 2) 回滚重建：条目上没有 usage，内容是压缩前的原始历史；裸估算约 26.7 万，低于 30 万阈值。
   const rewound = [
-    createRuntimeUserEntry("z".repeat(500_000), realUserRuntimeMetadata()),
+    createRuntimeUserEntry("z".repeat(800_000), realUserRuntimeMetadata()),
     createRuntimeAssistantEntry("ok"),
   ];
   await runAuto(makeRuntime(rewound));
@@ -2602,7 +2625,7 @@ test("T-V17 自动入口：有新鲜锚点时刷新缓存；回滚重建后没�
       tools,
     }),
     undefined,
-    "没有缓存时裸估算（约 16.7 万）不触发",
+    "没有缓存时裸估算（约 26.7 万）不触发",
   );
   const cached = evaluateAutoCompressionTrigger({
     compression: resolveContextCompression(config, 1_000_000),
@@ -2619,4 +2642,138 @@ test("T-V17 自动入口：有新鲜锚点时刷新缓存；回滚重建后没�
   const events = await runAuto(runtimeC);
   assert.ok(Array.isArray(events));
   assert.equal(runtimeC.contextTokenCalibrationCache, key, "没有新鲜锚点时缓存保持不变");
+});
+
+test("T-V20 校准比例离群丢弃：区间外的新鲜比例不采用、不写缓存，已落盘的异常比例不沿用", async () => {
+  const {
+    TOKEN_CALIBRATION_SCALE_MAX,
+    TOKEN_CALIBRATION_SCALE_MIN,
+    isTokenCalibrationScaleInBand,
+    resolveTokenEstimateCalibration,
+    resolveUsableTokenCalibrationCache,
+    tokenCalibrationCacheKey,
+  } = await import("../src/compact/usage-token-calibration.js");
+  const { estimateToolDefinitionTokens } =
+    await import("../src/compact/usage-token-calibration.js");
+  assert.ok(isTokenCalibrationScaleInBand(0.8), "实测常见的比例在区间内");
+  assert.ok(isTokenCalibrationScaleInBand(TOKEN_CALIBRATION_SCALE_MAX));
+  assert.equal(
+    isTokenCalibrationScaleInBand(3.2272736623397997),
+    false,
+    "sess_091f10a8 落盘的比例",
+  );
+  assert.equal(isTokenCalibrationScaleInBand(0.1), false, "明显偏小的比例同样不采用");
+
+  const tools = [{ name: "Read", description: "读取", inputSchema: {} }];
+  const toolLocal = estimateToolDefinitionTokens(tools);
+  const base = [
+    { message: { role: "system", content: "系统" } },
+    createRuntimeUserEntry("问题", realUserRuntimeMetadata()),
+  ];
+  const previousLocal =
+    estimateEntryTokenCounts(base).reduce((sum, count) => sum + count, 0) + toolLocal;
+  const rejected = [];
+  const run = (input) =>
+    estimateEntryTokenCountsWithUsage(
+      [
+        ...base,
+        createRuntimeAssistantEntry("答", undefined, undefined, undefined, usageTokens(input, 5)),
+      ],
+      false,
+      toolLocal,
+      (scale) => rejected.push(scale),
+    );
+  // 本地估算只有十来个 token，向上取整保证算出的比例不因取整掉到区间外。
+  const outlierInput = Math.ceil(previousLocal * 3.2272736623397997);
+  const { calibration } = run(outlierInput);
+  assert.equal(calibration, undefined, "区间外的比例不产生校准");
+  assert.deepEqual(rejected, [outlierInput / previousLocal], "被丢弃时回调带上比例");
+  const inBandInput = Math.ceil(previousLocal * TOKEN_CALIBRATION_SCALE_MIN);
+  const accepted = run(inBandInput).calibration;
+  assert.ok(accepted, "区间下限附近的比例照常采用");
+  assert.equal(accepted.scale, inBandInput / previousLocal);
+
+  // 已落盘的异常比例：修复前 sess_091f10a8 保存的就是 3.23，重启后不能继续沿用。
+  const key = tokenCalibrationCacheKey({ providerId: "p", modelId: "m", tools });
+  const poisoned = { ...key, scale: 3.2272736623397997, fixedLocalTokens: toolLocal };
+  assert.equal(resolveUsableTokenCalibrationCache(poisoned, key), undefined);
+  assert.deepEqual(
+    resolveUsableTokenCalibrationCache({ ...key, scale: 0.85, fixedLocalTokens: 7 }, key),
+    {
+      scale: 0.85,
+      fixedLocalTokens: 7,
+    },
+  );
+
+  // 纯函数入口与运行时入口行为一致。
+  const { buildProviderRequestMessages } =
+    await import("../src/runtime/helpers/provider-request-messages.js");
+  const projection = buildProviderRequestMessages({
+    entries: [...base, createRuntimeAssistantEntry("答")],
+    applyCacheControl: false,
+    useMidConversationSystem: false,
+  });
+  assert.equal(
+    resolveTokenEstimateCalibration({
+      projection,
+      toolDefinitionLocalTokens: toolLocal,
+      anchorProjectionIndex: projection.sourceEntries.length - 1,
+      anchorInputTokens: outlierInput,
+    }),
+    undefined,
+  );
+
+  // 自动入口：离群锚点不刷新缓存，估算退回本地估算；固定开销检查不再被放大的比例拦下。
+  const model = {
+    providerId: "bigmodel-api",
+    modelId: "glm",
+    properties: { contextWindow: 1_000_000, supportsMidConversationSystem: false },
+  };
+  const bigTools = [{ name: "BigTool", description: "d".repeat(900), inputSchema: {} }];
+  const config = {
+    compressThreshold: { value: 30, unit: "percent" },
+    baselineThreshold: { value: 10, unit: "percent" },
+  };
+  const anchored = [
+    createRuntimeUserEntry("问题", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry("答", undefined, undefined, undefined, usageTokens(900_000, 5)),
+    createRuntimeToolResultEntry("k", "Read", "ok", false),
+  ];
+  const runtime = compactionRuntime(config, anchored);
+  runtime.config.compact = { enabled: true };
+  runtime.getTools = () => bigTools;
+  const warnings = [];
+  runtime.logger = {
+    debug() {},
+    error() {},
+    info() {},
+    warn: (message, context) => warnings.push({ message, context }),
+  };
+  await microcompactIfNeeded.call(runtime, { traceId: "t", turnId: "u" }, [], undefined, {
+    events: [],
+    turnTraceContext: { traceId: "t", turnId: "u" },
+    model,
+    modelStepIndex: 0,
+    phase: "pre_request",
+    turnRequestState: { entries: runtime.messageHistory.entries, outputTokenContinuationCount: 0 },
+  });
+  assert.equal(runtime.contextTokenCalibrationCache, undefined, "离群比例不写入缓存");
+  assert.ok(
+    warnings.some((entry) => entry.context?.event === "context_token_calibration.anchor_rejected"),
+    "丢弃时记一条 warn",
+  );
+  // 修复前这条请求的固定开销被放大到 115,766、超过初始阈值 100,000 而直接报错。
+  let rejectedByOverhead;
+  try {
+    applyRequestSideContextCompression(
+      fakeRuntime(config),
+      fakeState(1_000_000),
+      anchored,
+      bigTools,
+      false,
+    );
+  } catch (error) {
+    rejectedByOverhead = error;
+  }
+  assert.equal(rejectedByOverhead, undefined, "离群比例不再让固定开销检查报错");
 });
