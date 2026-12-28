@@ -931,12 +931,10 @@ function NoticeStatusSection({
       separated={separated}
       title={intl.formatMessage({ id: "chat.statusPanel.notice" })}
     >
-      {/* 引文式的细竖线做视觉锚点，而不是行首圆点：便签正文常自带「1.」「-」等序号。 */}
       <p
         className={cn(
-          "m-0 whitespace-pre-wrap break-words border-l-2 border-[var(--color-border)] pl-2.5",
-          "text-ui-base leading-5 text-[var(--color-foreground)]",
-          "select-text",
+          "m-0 whitespace-pre-wrap break-words text-sm",
+          "select-text text-[var(--color-foreground)]",
         )}
       >
         {notice}
