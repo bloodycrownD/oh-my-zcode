@@ -76,6 +76,13 @@ import {
 } from "@/components/ui/dropdown-menu.js";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
+import {
+  CodeBlock,
+  CodeBlockActions,
+  CodeBlockCopyButton,
+  CodeBlockHeader,
+} from "@/components/ai-elements/code-block.js";
+import { useTheme } from "@/useTheme.js";
 import { formatBackgroundTaskElapsedLabel } from "@/BackgroundTaskElapsedLabel.js";
 import { GitActionMenu } from "@/GitActionMenu.js";
 import { GitBranchSwitcher } from "@/GitBranchSwitcher.js";
@@ -913,7 +920,7 @@ function PlanStatusSection({
   );
 }
 
-/** 便签只读展示：原文按原样换行，用户可选中复制；编辑入口留给后续。 */
+/** 便签只读展示：按代码块原样呈现（等宽、保留缩进），带一键复制；编辑入口留给后续。 */
 function NoticeStatusSection({
   model,
   separated,
@@ -922,6 +929,7 @@ function NoticeStatusSection({
   separated: boolean;
 }) {
   const { intl } = useZCodeIntl();
+  const { theme } = useTheme();
   const notice = model.notice;
   if (!notice) return null;
 
@@ -931,14 +939,22 @@ function NoticeStatusSection({
       separated={separated}
       title={intl.formatMessage({ id: "chat.statusPanel.notice" })}
     >
-      <p
-        className={cn(
-          "m-0 whitespace-pre-wrap break-words text-sm",
-          "select-text text-[var(--color-foreground)]",
-        )}
+      <CodeBlock
+        appTheme={theme}
+        code={notice}
+        language="text"
+        enableSyntaxHighlighting={false}
+        wrapLongLines
+        fontSizePx={12}
+        className="border border-border bg-card"
+        contentClassName="max-h-48 overflow-y-auto overflow-x-hidden pb-1 pt-1.5"
       >
-        {notice}
-      </p>
+        <CodeBlockHeader className="justify-end px-1 py-1">
+          <CodeBlockActions>
+            <CodeBlockCopyButton />
+          </CodeBlockActions>
+        </CodeBlockHeader>
+      </CodeBlock>
     </StatusSection>
   );
 }
