@@ -1,6 +1,6 @@
 import { restorePermissionGrantMarker } from "../helpers/permission-grant-resume.js";
 import { executionStateSchema, resolveExecutionState } from "@zcode/shared";
-import { SESSION_ENTRY_EXECUTION_STATE } from "@zcode/contracts";
+import { SESSION_ENTRY_EXECUTION_STATE, SESSION_ENTRY_NOTICE } from "@zcode/contracts";
 import {
   CoreErrorType,
   HookEventName,
@@ -433,6 +433,41 @@ export async function readSessionTodosForContext(
       status: "failed",
     });
     return [];
+  }
+}
+
+/**
+ * 当前会话的便签正文（最后一条 runtime/notice）；没有会话库、没有记录或读取失败都返回空串，
+ * 读取失败只记日志，不阻断本轮请求。
+ */
+export async function readSessionNoticeForContext(
+  this: AgentRuntimeInternal,
+  traceContext: TraceContext,
+): Promise<string> {
+  const store = this.sessionStore;
+  if (!store?.sessionEntries) {
+    return "";
+  }
+
+  try {
+    const entries = await store.sessionEntries({
+      sessionID: this.sessionId,
+      type: SESSION_ENTRY_NOTICE,
+    });
+    const latest = entries?.at(-1)?.data;
+    if (!latest || typeof latest !== "object" || typeof (latest as { content?: unknown }).content !== "string") {
+      return "";
+    }
+    return (latest as { content: string }).content;
+  } catch (error) {
+    this.logger?.debug("Failed to read session notice for context", {
+      ...traceContextToLogContext(traceContext),
+      errorMessage: error instanceof Error ? error.message : String(error),
+      event: "notice.context.read.failed",
+      module: "core.runtime",
+      status: "failed",
+    });
+    return "";
   }
 }
 

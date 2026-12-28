@@ -56,6 +56,7 @@ import {
   CoreErrorType,
   AMEND_WORKFLOW_TOOL_NAME,
   CREATE_WORKFLOW_TOOL_NAME,
+  NOTICE_TOOL_NAME,
   SessionEventType,
   getModelUsageContextTokens,
 } from "@zcode/contracts";
@@ -3242,7 +3243,25 @@ export class ProductProjection {
           }),
         )
       : [];
-    return [{ op: "row.upserted", row: next }, ...planDeltas];
+    const noticeDeltas = success ? this.noticeDeltas(row.toolName, payload.result.content) : [];
+    return [{ op: "row.upserted", row: next }, ...planDeltas, ...noticeDeltas];
+  }
+
+  /**
+   * Notice 的 write 结果把当前便签原文带在 output 里，直接据此更新状态；read 与其它工具不产生增量。
+   * 走 ToolCallResult 事件意味着冷恢复只需重放日志，和 plan 同一条路径。
+   */
+  private noticeDeltas(toolName: string, content: string): ConversationDelta[] {
+    if (toolName !== NOTICE_TOOL_NAME || typeof content !== "string") return [];
+    let output: unknown;
+    try {
+      output = JSON.parse(content);
+    } catch {
+      return [];
+    }
+    const result = output as { action?: unknown; content?: unknown } | null;
+    if (!result || result.action !== "write" || typeof result.content !== "string") return [];
+    return [{ op: "state.updated", patch: { notice: result.content } }];
   }
 
   /**

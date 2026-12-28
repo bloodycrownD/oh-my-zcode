@@ -112,6 +112,8 @@ export interface ConversationStatusPanelModel {
   goal: GoalState | null;
   sessionPlans: ConversationStatusPanelSessionPlansModel | null;
   plan: ConversationStatusPanelPlanModel | null;
+  /** agent 写下的会话便签原文；空或纯空白时为 null，面板不渲染区块。 */
+  notice: string | null;
   runningBashWorks: BackgroundWorkSummary[];
   runningSubagentWorks: ConversationStatusPanelRunningSubagent[];
   runningWorkflowRuns: ConversationStatusPanelWorkflowRun[];
@@ -126,6 +128,7 @@ interface BuildConversationStatusPanelModelInput {
   sessionPlans?: readonly ToolCallRow[];
   workspacePath?: string;
   plan?: PlanState | null;
+  notice?: string | null;
   backgroundWorks?: readonly BackgroundWorkSummary[];
   runningSubagents?: readonly RunningSubagentSummary[];
   workflowRuns?: readonly WorkflowRunState[];
@@ -302,6 +305,7 @@ export function buildConversationStatusPanelModel(
   const goal = input.goal ?? null;
   const sessionPlans = buildSessionPlansModel(input.sessionPlans, input.workspacePath);
   const plan = buildPlanModel(input.plan);
+  const notice = input.notice?.trim() ? input.notice : null;
   const runningBashWorks: BackgroundWorkSummary[] = [];
   const workflowWorkByWorkId = new Map<string, BackgroundWorkSummary>();
   // 主表值数组化兼作富哨兵：唯一命中存**单元素数组**，重复命中置 null（拒绝猜测）。
@@ -402,6 +406,7 @@ export function buildConversationStatusPanelModel(
     goal,
     sessionPlans,
     plan,
+    notice,
     runningBashWorks,
     runningSubagentWorks,
     runningWorkflowRuns,
@@ -410,6 +415,7 @@ export function buildConversationStatusPanelModel(
       goal ||
       sessionPlans ||
       plan ||
+      notice ||
       runningBashWorks.length > 0 ||
       runningSubagentWorks.length > 0 ||
       runningWorkflowRuns.length > 0,

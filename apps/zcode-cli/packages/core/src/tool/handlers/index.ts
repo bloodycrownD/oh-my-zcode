@@ -36,6 +36,7 @@ import {
 } from "./agent.js";
 import { isSubagentDispatchToolName } from "../compat.js";
 import { skillToolEntry } from "./skill.js";
+import { noticeToolEntry } from "./notice.js";
 import { todoReadToolEntry, todoWriteToolEntry } from "./todo.js";
 import {
   cronCreateToolEntry,
@@ -84,6 +85,7 @@ export const builtInTools: ToolEntry[] = [
   webSearchToolEntry,
   todoReadToolEntry,
   todoWriteToolEntry,
+  noticeToolEntry,
   cronCreateToolEntry,
   cronListToolEntry,
   cronUpdateToolEntry,

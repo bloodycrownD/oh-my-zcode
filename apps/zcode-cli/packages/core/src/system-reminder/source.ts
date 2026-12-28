@@ -43,6 +43,7 @@ export const SYSTEM_REMINDER_PER_REQUEST_SOURCES = [
   "runtime_mode",
   "plan_mode_exit",
   "output_style",
+  "notice",
   "date_change",
   "referenced_session_context",
   "model_anomaly",
@@ -96,6 +97,8 @@ const SYSTEM_REMINDER_DESCRIPTORS: Record<SystemReminderSource, DescriptorShape>
   // 第二级压缩只在发给模型的请求上截掉最早回合，提示随请求生成、不落 session。
   context_compression: descriptor("current_turn", "runtime_local", true, "sr.context_compression"),
   output_style: descriptor("current_turn", "per_current_turn", true, "sr.output_style"),
+  // 会话便签：每轮在用户输入之后附上 agent 自己写下的内容，随请求生成、不落 session。
+  notice: descriptor("current_turn", "per_current_turn", true, "sr.notice"),
   date_change: descriptor("current_turn", "runtime_local", true, "sr.date_change"),
   referenced_session_context: descriptor(
     "current_turn",

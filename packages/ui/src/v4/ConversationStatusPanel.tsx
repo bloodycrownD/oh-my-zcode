@@ -33,6 +33,7 @@ import {
   PlayIcon,
   SquareIcon,
   SquareTerminalIcon,
+  StickyNote as StickyNoteIcon,
   Workflow,
 } from "lucide-react";
 import {
@@ -112,6 +113,7 @@ interface ConversationStatusPanelProps {
   goal?: GoalState | null;
   sessionPlans?: readonly ToolCallRow[];
   plan?: PlanState | null;
+  notice?: string | null;
   backgroundWorks?: readonly BackgroundWorkSummary[];
   runningSubagents?: readonly ZCodeSessionRunningSubagent[];
   /** 本会话 `snapshot.workflowRuns.runs`；与 backgroundWorks 在模型层按 workId ≡ runId 联接。 */
@@ -230,6 +232,7 @@ type StatusSectionKind =
   | "goal"
   | "sessionPlans"
   | "plan"
+  | "notice"
   | "terminal"
   | "workflow"
   | "agent";
@@ -240,6 +243,7 @@ const STATUS_SECTION_SCROLL_POLICY = {
   sessionPlans: "max-h-48",
   // 六个双行 Todo（6 × 52px）需要约 20rem；超过后只滚动进程区块。
   plan: "max-h-80",
+  notice: "max-h-48",
   terminal: "max-h-48",
   // workflow 行与 terminal / agent 行同高（两行 + 控制），限高沿用同一档。
   workflow: "max-h-48",
@@ -905,6 +909,36 @@ function PlanStatusSection({
         plan={plan}
         popoverSide={popoverSide}
       />
+    </StatusSection>
+  );
+}
+
+/** 便签只读展示：原文按原样换行，用户可选中复制；编辑入口留给后续。 */
+function NoticeStatusSection({
+  model,
+  separated,
+}: {
+  model: ConversationStatusPanelModel;
+  separated: boolean;
+}) {
+  const { intl } = useZCodeIntl();
+  const notice = model.notice;
+  if (!notice) return null;
+
+  return (
+    <StatusSection
+      section="notice"
+      separated={separated}
+      title={intl.formatMessage({ id: "chat.statusPanel.notice" })}
+    >
+      <p
+        className={cn(
+          "m-0 whitespace-pre-wrap break-words text-sm",
+          "select-text text-[var(--color-foreground)]",
+        )}
+      >
+        {notice}
+      </p>
     </StatusSection>
   );
 }
@@ -1683,6 +1717,16 @@ function StatusSummaryRow({
         {endedWorkflowRunCount}
       </span>
     </StatusSummaryMetric>
+  ) : model.notice ? (
+    // 便签是面板的最低优先级摘要：没有 Git、目标与运行中任务时它是唯一的入口，
+    // 否则 agent 写了便签用户却没有任何按钮能点开面板看到它。
+    <StatusSummaryMetric
+      icon={<StickyNoteIcon className="size-4 text-[var(--color-foreground)]" />}
+    >
+      <span className="min-w-0 truncate">
+        {intl.formatMessage({ id: "chat.statusPanel.notice" })}
+      </span>
+    </StatusSummaryMetric>
   ) : null;
 
   if (!summaryMetric) {
@@ -1714,6 +1758,7 @@ function ConversationStatusPanelImpl({
   goal,
   sessionPlans,
   plan,
+  notice,
   backgroundWorks = EMPTY_BACKGROUND_WORKS,
   runningSubagents = EMPTY_RUNNING_SUBAGENTS,
   workflowRuns = EMPTY_WORKFLOW_RUNS,
@@ -1758,6 +1803,7 @@ function ConversationStatusPanelImpl({
         sessionPlans,
         workspacePath,
         plan,
+        notice,
         backgroundWorks,
         runningSubagents,
         workflowRuns,
@@ -1998,6 +2044,14 @@ function ConversationStatusPanelImpl({
                 model={model}
                 popoverSide={useVerticalFloatingPanels ? "bottom" : "left"}
                 separated={canRenderGit || canRenderGoal || canRenderSessionPlans}
+              />
+            ) : null}
+            {model.notice ? (
+              <NoticeStatusSection
+                model={model}
+                separated={
+                  canRenderGit || canRenderGoal || canRenderSessionPlans || model.plan !== null
+                }
               />
             ) : null}
             {canRenderTerminals ? (

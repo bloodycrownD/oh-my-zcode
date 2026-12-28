@@ -520,6 +520,9 @@ export const conversationSnapshotSchema = z.object({
   workflowRuns: workflowRunsStateSchema.optional(),
   goal: goalStateSchema.nullable(),
   plan: planStateSchema.nullable(),
+  // 会话便签：agent 通过 Notice 工具写的纯文本，随用户输入每轮回传。additive 字段必须带
+  // default(null)；空串与 null 都表示面板不展示。
+  notice: z.string().nullable().default(null),
   // 软门禁(Soft Gate)：additive 字段,必须带 default(null)。
   // 旧快照/旧发送端不携带此字段 → 解析得 null,不破坏兼容性(遵守冻结规则)。
   // pendingCount === 0 时投影层置 null(提示条消失)。

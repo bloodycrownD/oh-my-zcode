@@ -15,6 +15,7 @@ const SORTED_PROVIDER_TOOL_NAMES = new Set([
   "Grep",
   "LSP",
   "NotebookEdit",
+  "Notice",
   "Read",
   "ScheduleWakeup",
   "Skill",

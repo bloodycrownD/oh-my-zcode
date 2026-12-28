@@ -246,3 +246,14 @@ function countRuntimeModeReminders(entries: readonly RuntimeMessageEntry[]): num
     0,
   );
 }
+
+const NOTICE_REMINDER_HEADER =
+  "This is the notice you wrote for this session. Keep it in mind and follow it in this turn.";
+
+/** 便签为空时不注入；非空时固定一句说明加原文。 */
+export function buildNoticeReminderBody(notice: string): string {
+  if (notice.trim().length === 0) {
+    return "";
+  }
+  return [NOTICE_REMINDER_HEADER, "", notice].join("\n");
+}

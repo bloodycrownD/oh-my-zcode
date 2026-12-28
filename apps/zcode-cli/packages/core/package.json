@@ -36,6 +36,7 @@
     "test:history-content": "node --import tsx --test scripts/test-history-content.mjs",
     "test:active-branch": "node --import tsx --test scripts/test-active-branch.mjs",
     "test:context-compression": "node --import tsx --test scripts/test-context-compression.mjs",
+    "test:notice-tool": "node --import tsx --test scripts/test-notice-tool.mjs",
     "test:compact-policy": "node --import tsx --test scripts/test-compact-policy.mjs",
     
     

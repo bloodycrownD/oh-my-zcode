@@ -8,6 +8,7 @@ import {
   buildRuntimeModeReminderBody,
   buildPlanModeExitReminderBody,
   buildRuntimeOutputStyleReminderBody,
+  buildNoticeReminderBody,
   buildTodoReminderBody,
   buildRuntimeProviderRequestMessages,
   throwIfTurnAborted,
@@ -132,6 +133,18 @@ export async function runRegularTurnLoop(
       commitTurnRequestEntries(this, state.turnRequestState, [
         systemReminderAttachmentEntry("output_style", outputStyleReminderBody),
       ]);
+    }
+    // 会话便签：每轮在用户输入之后附上 agent 自己写下的内容。只在该轮第一个模型步追加一次，
+    // 只存在于本轮的请求条目里，不落 session。
+    if (state.modelStepCount === 0 && !outputTokenRecoveryActive && tools.some((tool) => tool.name === "Notice")) {
+      const noticeReminderBody = buildNoticeReminderBody(
+        await this.readSessionNoticeForContext(state.turnTraceContext),
+      );
+      if (noticeReminderBody) {
+        commitTurnRequestEntries(this, state.turnRequestState, [
+          systemReminderAttachmentEntry("notice", noticeReminderBody),
+        ]);
+      }
     }
     const requestEntries = applyRequestSideContextCompression(
       this,

@@ -182,6 +182,7 @@ function buildSnapshot(options: { rows?: readonly ConversationRow[] } = {}): Con
     workflowRuns: { revision: 0, runs: [] },
     goal: null,
     plan: null,
+    notice: null,
     workspaceHookAdmission: null,
     rows: {
       window: rows,
@@ -275,6 +276,7 @@ const PATCH_BUILDERS: Record<string, (random: () => number, index: number) => un
     items: [{ id: `step-${index}`, content: "写代码", status: "inProgress" }],
     updatedAt: BASE_TS + index,
   }),
+  notice: (random, index) => (index % 3 === 0 ? null : `便签 ${index}`),
   workspaceHookAdmission: (random, index) =>
     index % 4 === 0 ? null : { pendingCount: index, bundleDigest: `digest-${index}` },
 };
@@ -709,4 +711,20 @@ test("C1 不变量：state.updated 的 Object.assign 不会踩到 rows/seq/logEp
   assert.equal(accumulator.snapshot.seq, base.seq);
   assert.equal(accumulator.snapshot.logEpoch, base.logEpoch);
   assert.equal(accumulator.snapshot.revision, 12);
+});
+
+test("T-N5 便签：state.updated 的 notice 键级整体替换；旧快照缺省得 null", () => {
+  const legacy = buildSnapshot() as Record<string, unknown>;
+  delete legacy.notice;
+  const parsed = conversationSnapshotSchema.parse(legacy);
+  assert.equal(parsed.notice, null, "additive 字段必须带 default(null)");
+
+  const updated = applyConversationDelta(parsed, {
+    op: "state.updated",
+    patch: { notice: "1. 写代码使用 either" },
+  });
+  assert.equal(updated.notice, "1. 写代码使用 either");
+  const cleared = applyConversationDelta(updated, { op: "state.updated", patch: { notice: "" } });
+  assert.equal(cleared.notice, "", "空串原样透传，是否展示由面板模型决定");
+  assert.equal(statePatchSchema.safeParse({ notice: 1 }).success, false);
 });
