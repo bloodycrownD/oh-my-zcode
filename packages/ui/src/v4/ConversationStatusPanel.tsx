@@ -76,6 +76,8 @@ import {
 } from "@/components/ui/dropdown-menu.js";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
+import { MessageResponse } from "@/components/ai-elements/message.js";
+import { useTheme } from "@/useTheme.js";
 import { formatBackgroundTaskElapsedLabel } from "@/BackgroundTaskElapsedLabel.js";
 import { GitActionMenu } from "@/GitActionMenu.js";
 import { GitBranchSwitcher } from "@/GitBranchSwitcher.js";
@@ -922,6 +924,7 @@ function NoticeStatusSection({
   separated: boolean;
 }) {
   const { intl } = useZCodeIntl();
+  const { theme } = useTheme();
   const notice = model.notice;
   if (!notice) return null;
 
@@ -931,16 +934,16 @@ function NoticeStatusSection({
       separated={separated}
       title={intl.formatMessage({ id: "chat.statusPanel.notice" })}
     >
-      {/* 引文式的细竖线做视觉锚点，而不是行首圆点：便签正文常自带「1.」「-」等序号。 */}
-      <p
+      {/* 与聊天消息同一个 Markdown 渲染器：便签常含列表、加粗、行内代码。不传外链回调，链接只展示不可点。 */}
+      <MessageResponse
+        theme={theme}
         className={cn(
-          "m-0 whitespace-pre-wrap break-words border-l-2 border-[var(--color-border)] pl-2.5",
-          "text-ui-base leading-5 text-[var(--color-foreground)]",
-          "select-text",
+          "min-w-0 break-words border-l-2 border-[var(--color-border)] pl-2.5 text-ui-base leading-5",
+          "text-[var(--color-foreground)]",
         )}
       >
         {notice}
-      </p>
+      </MessageResponse>
     </StatusSection>
   );
 }
