@@ -62,11 +62,11 @@ export interface LightCompactionStepsResult {
 }
 
 /**
- * 只改内存、不落库的三步：1 移除旧 reasoning + 截断工具入参/结果；2 成对移除旧工具记录；
- * 3 截断旧文本。每步之后重算占用，达到初始阈值即停止。
+ * 只改内存、不落库的轻量步骤：1 成对移除保护区外旧工具调用/结果 + 移除旧 reasoning（两者
+ * 之间没有阈值门控，合并为一步）；3 截断旧文本。每步之后重算占用，达到初始阈值即停止。
  *
- * replay 用于步骤 5 重建历史之后：那条路径按冷启动流程从原始消息重新加载，这三步的结果会随
- * 重建恢复成原文。重跑时不发边界事件、不记逐步日志，步骤 2/3 也不再按初始阈值提前停止，
+ * replay 用于步骤 5 重建历史之后：那条路径按冷启动流程从原始消息重新加载，这些步骤的结果会随
+ * 重建恢复成原文。重跑时不发边界事件、不记逐步日志，步骤 3 也不再按初始阈值提前停止，
  * 目的是把内容恢复到步骤 5 之前的状态。
  */
 export async function runLightCompactionSteps(
@@ -116,6 +116,33 @@ export async function runLightCompactionSteps(
     working = next;
   };
 
+  // ── 步骤 1（成对移除）：保护区外旧工具调用/结果整对移除并留占位 ──
+  // 与下面的 reasoning 移除同属步骤 1，不看初始阈值：保护区外的工具记录对后续对话已无价值，
+  // 原文随时可由 History 读回，先截到字段上限再整对移除只是多绕一步。
+  const removed = removeOldToolEntries({
+    entries: working,
+    protectedMessages: policy.protectedMessages,
+    hasHistoryTool,
+  });
+  if (removed.changed) {
+    toolRemovalApplied = true;
+    removedToolCallCount = removed.removedToolCallCount;
+    writeBack(removed.entries);
+    if (!input.replay) {
+      runtime.logger?.info("Old tool calls removed", {
+        ...traceContextToLogContext(context.traceContext),
+        event: "compact.tools_removed",
+        module: "core.runtime",
+        phase: context.phase,
+        postTokenCount: estimate(working),
+        preTokenCount: input.preTokenCount,
+        removedEntryCount: removed.removedEntryCount,
+        removedToolCallCount: removed.removedToolCallCount,
+        trigger: context.trigger,
+      });
+    }
+  }
+
   const step1Config: LocalMicrocompactPolicyConfig = {
     enabled: true,
     force: true,
@@ -163,48 +190,26 @@ export async function runLightCompactionSteps(
       });
     }
     currentTokens = estimate(working);
-  } else if (!input.replay) {
-    runtime.logger?.debug("Microcompact skipped", {
-      ...traceContextToLogContext(context.traceContext),
-      event: "compact.micro.skipped",
-      estimatedTokenCount: step1.decision.estimatedTokenCount,
-      module: "core.runtime",
-      phase: context.phase,
-      reason: step1.decision.reason,
-      thresholdTokens: step1.decision.thresholdTokens,
-      trigger: context.trigger,
-    });
+  } else {
+    // 成对移除已经改变了占用；没有字段截断/reasoning 移除时由这里重算。
+    if (toolRemovalApplied) currentTokens = estimate(working);
+    if (!input.replay) {
+      runtime.logger?.debug("Microcompact skipped", {
+        ...traceContextToLogContext(context.traceContext),
+        event: "compact.micro.skipped",
+        estimatedTokenCount: step1.decision.estimatedTokenCount,
+        module: "core.runtime",
+        phase: context.phase,
+        reason: step1.decision.reason,
+        thresholdTokens: step1.decision.thresholdTokens,
+        trigger: context.trigger,
+      });
+    }
   }
 
   // 闲置触发只做步骤 1，不做后续降级。
   if (!input.replay && context.trigger === MicrocompactTrigger.TimeBased) {
     return finish();
-  }
-
-  // ── 步骤 2：成对移除保护区外旧工具调用/结果 ──
-  if (!gated || currentTokens > compression.baselineTokens) {
-    const removed = removeOldToolEntries({
-      entries: working,
-      protectedMessages: policy.protectedMessages,
-      hasHistoryTool,
-    });
-    if (removed.changed) {
-      toolRemovalApplied = true;
-      removedToolCallCount = removed.removedToolCallCount;
-      writeBack(removed.entries);
-      currentTokens = estimate(working);
-      runtime.logger?.info("Old tool calls removed", {
-        ...traceContextToLogContext(context.traceContext),
-        event: "compact.tools_removed",
-        module: "core.runtime",
-        phase: context.phase,
-        postTokenCount: currentTokens,
-        preTokenCount: input.preTokenCount,
-        removedEntryCount: removed.removedEntryCount,
-        removedToolCallCount: removed.removedToolCallCount,
-        trigger: context.trigger,
-      });
-    }
   }
 
   // ── 步骤 3：从最早到最新逐条截断超长可见文本，达到初始阈值即停 ──

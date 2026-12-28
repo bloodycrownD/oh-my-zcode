@@ -3,7 +3,7 @@
  * 程序化上下文压缩回归（取代上游「清空旧工具结果」的微压缩语义）。
  *
  * 覆盖：
- *   - 第一级：占用/闲置/手动三种触发；截断到字符上限并留占位；覆盖工具调用输入；
+ *   - 第一级（2026-12-28 合并）：成对移除保护区外旧工具调用/结果并留占位、移除保护区外 reasoning；
  *     最近若干回合不动；媒体与报错结果不动；不改动输入条目。
  *   - 第二级：只在请求侧从最早的回合整回合移除；工具调用与结果同进同退；
  *     上下文前缀与保护区不动；两条提示的位置与无 History 文案。
@@ -645,7 +645,7 @@ function compactionRuntime(config, entries, withHistory = true) {
   };
 }
 
-test("T-C14 手动触发：不看阈值执行第一级并写回运行历史；没有可截断内容时报告无需压缩", async () => {
+test("T-C14 手动触发：不看阈值执行步骤 1（成对移除）并写回运行历史；没有可移除内容时报告无需压缩", async () => {
   const runtime = compactionRuntime({ protectedMessages: 3, fieldCapChars: CAP }, [
     createRuntimeUserEntry("第一回合", realUserRuntimeMetadata()),
     createRuntimeAssistantEntry("", [{ id: "t1", name: "Read", input: {} }]),
@@ -661,14 +661,24 @@ test("T-C14 手动触发：不看阈值执行第一级并写回运行历史；�
     traceContext: { traceId: "t", turnId: "u" },
   });
   assert.equal(result.applied, true);
-  assert.equal(result.truncatedResultCount, 1);
-  assert.match(result.displayText, /已截断 1 处工具结果/);
-  assert.ok(
-    runtime.messageHistory.entries[2].message.content.length < BIG.length,
-    "已写回运行历史",
+  // 步骤 1/2 合并后：保护区外的 t1 工具组整对移除并留下占位，不再截到字段上限。
+  assert.equal(result.removedToolCallCount, 1);
+  assert.equal(result.truncatedResultCount, 0);
+  assert.match(result.displayText, /移除 1 次旧工具调用/);
+  const history = runtime.messageHistory.entries;
+  assert.equal(
+    history.some((entry) => entry.message?.role === "tool" && entry.message.toolCallId === "t1"),
+    false,
+    "已写回运行历史：旧工具结果被移除",
   );
-  assert.equal(runtime.events.length, 1);
-  assert.equal(runtime.events[0].payload.trigger, "manual");
+  assert.ok(
+    history.some(
+      (entry) => entry.kind === "attachment" && entry.content === OLD_TOOLS_REMOVED_NOTICE,
+    ),
+    "原位留下占位",
+  );
+  // 成对移除只记日志、不发 MicrocompactBoundary（与合并前的步骤 2 一致）。
+  assert.equal(runtime.events.length, 0);
 
   const again = await runProgrammaticCompaction(runtime, {
     events: runtime.events,
@@ -678,7 +688,7 @@ test("T-C14 手动触发：不看阈值执行第一级并写回运行历史；�
   });
   assert.equal(again.applied, false);
   assert.equal(again.displayText, "上下文已是最新，无需压缩");
-  assert.equal(runtime.events.length, 1, "无需压缩时不产生新的边界事件");
+  assert.equal(runtime.events.length, 0, "无需压缩时不产生新的边界事件");
 });
 
 test("T-C16 提示过长恢复：第一次只强制第一级，第二次把保护区外的回合全部截掉，之后放弃", () => {
@@ -1169,7 +1179,7 @@ test("压缩改写历史后清掉旧 assistant 的 usage 锚点，避免用旧�
     traceContext: { traceId: "t", turnId: "u" },
   });
   assert.equal(result.applied, true);
-  assert.equal(result.truncatedResultCount, 1);
+  assert.equal(result.removedToolCallCount, 1, "步骤 1/2 合并后旧工具记录整对移除");
   for (const entry of runtime.messageHistory.entries) {
     if (entry.message?.role === "assistant" && entry.tokens) {
       assert.equal(entry.tokens.input, 0, "写回后的 assistant usage 锚点应清零");
@@ -1451,10 +1461,14 @@ test("流水线步骤3：从最早到最新逐条截断，达到初始阈值后�
   assert.equal(history[3].message.content, "a2");
 });
 
-test("自动路径闲置触发只做步骤 1，不执行步骤 2 的工具记录移除", async () => {
+test("自动路径闲置触发只做合并后的步骤 1：移除旧工具记录与推理，不截文本、不调用模型", async () => {
   const entries = [
     createRuntimeUserEntry("u1", realUserRuntimeMetadata()),
-    createRuntimeAssistantEntry("", [{ id: "c1", name: "Read", input: { content: BIG } }]),
+    createRuntimeAssistantEntry(
+      "",
+      [{ id: "c1", name: "Read", input: { content: BIG } }],
+      [{ type: "reasoning", text: "old thought" }],
+    ),
     createRuntimeToolResultEntry("c1", "Read", BIG, false),
     createRuntimeUserEntry("u2", realUserRuntimeMetadata()),
     createRuntimeAssistantEntry("done"),
@@ -1478,18 +1492,107 @@ test("自动路径闲置触发只做步骤 1，不执行步骤 2 的工具记录
     undefined,
     context,
   );
-  assert.equal(applied, true);
+  assert.equal(applied, true, "成对移除与 reasoning 移除都算步骤 1 生效");
   const history = runtime.messageHistory.entries;
-  assert.ok(
+  assert.equal(
     history.some((entry) => entry.message?.toolCalls?.some((call) => call.id === "c1")),
-    "闲置触发不执行步骤 2",
+    false,
+    "闲置触发也成对移除保护区外的旧工具调用",
   );
-  assert.ok(
+  assert.equal(
     history.some((entry) => entry.message?.role === "tool" && entry.message.toolCallId === "c1"),
+    false,
+    "对应的工具结果一并移除",
   );
   assert.ok(
-    history.find((entry) => entry.message?.role === "tool").message.content.length < BIG.length,
-    "步骤 1 已截断工具结果",
+    history.some(
+      (entry) => entry.kind === "attachment" && entry.content === OLD_TOOLS_REMOVED_NOTICE,
+    ),
+    "原位留下占位",
+  );
+  assert.equal(
+    history.some((entry) =>
+      Array.isArray(entry.message?.content)
+        ? entry.message.content.some((block) => block.type === "reasoning")
+        : false,
+    ),
+    false,
+    "保护区外的 reasoning 被移除",
+  );
+  assert.equal(history.find((entry) => entry.message?.content === "u1").message.content, "u1");
+});
+
+test("T-V21 步骤 1/2 合并：占用未超初始阈值也成对移除，占位幂等，文案不输出计数为 0 的截断", async () => {
+  const entries = [
+    createRuntimeUserEntry("u1", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry("", [{ id: "c1", name: "Read", input: { content: BIG } }]),
+    createRuntimeToolResultEntry("c1", "Read", BIG, false),
+    createRuntimeUserEntry("u2", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry("done"),
+  ];
+  const runtime = compactionRuntime({ protectedMessages: 2, fieldCapChars: CAP }, entries);
+  const options = {
+    events: runtime.events,
+    forcedTrigger: "manual",
+    // 窗口 1,000,000：移除前后的占用都远低于初始阈值，合并前这一步不会执行。
+    model: { properties: { contextWindow: 1_000_000 } },
+    traceContext: { traceId: "t", turnId: "u" },
+  };
+  const first = await runProgrammaticCompaction(runtime, options);
+  assert.equal(first.applied, true);
+  assert.equal(first.removedToolCallCount, 1);
+  assert.equal(first.truncatedResultCount, 0);
+  assert.doesNotMatch(first.displayText, /已截断 0 处/);
+  const history = runtime.messageHistory.entries;
+  const placeholders = () =>
+    history.filter(
+      (entry) => entry.kind === "attachment" && entry.content === OLD_TOOLS_REMOVED_NOTICE,
+    );
+  assert.equal(placeholders().length, 1);
+  assert.equal(
+    history.some((entry) => entry.message?.toolCalls?.some((call) => call.id === "c1")),
+    false,
+  );
+
+  const second = await runProgrammaticCompaction(runtime, options);
+  assert.equal(second.removedToolCallCount, 0, "重复执行不再有可移除的工具记录");
+  assert.equal(placeholders().length, 1, "占位幂等");
+});
+
+test("T-V21 步骤 1/2 合并：只有成对移除生效时 level1Applied 也为真", async () => {
+  // 工具入参与结果都很短、没有 reasoning：合并前步骤 1 没有任何改动，返回 false。
+  const entries = [
+    createRuntimeUserEntry("u1", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry("", [{ id: "c1", name: "Read", input: { path: "a.ts" } }]),
+    createRuntimeToolResultEntry("c1", "Read", "ok", false),
+    createRuntimeUserEntry("u2", realUserRuntimeMetadata()),
+    createRuntimeAssistantEntry("done"),
+  ];
+  const runtime = compactionRuntime({ protectedMessages: 2, fieldCapChars: CAP }, entries);
+  const events = [];
+  const context = {
+    events,
+    turnTraceContext: { traceId: "t", turnId: "u" },
+    force: true,
+    forcedTrigger: "manual",
+    model: { properties: { contextWindow: 1_000_000, supportsMidConversationSystem: false } },
+    modelStepIndex: 0,
+    phase: "standalone_turn",
+    turnRequestState: { entries: runtime.messageHistory.entries, outputTokenContinuationCount: 0 },
+  };
+  const applied = await microcompactIfNeeded.call(
+    runtime,
+    { traceId: "t", turnId: "u" },
+    events,
+    undefined,
+    context,
+  );
+  assert.equal(applied, true);
+  assert.equal(
+    runtime.messageHistory.entries.some(
+      (entry) => entry.message?.role === "tool" && entry.message.toolCallId === "c1",
+    ),
+    false,
   );
 });
 

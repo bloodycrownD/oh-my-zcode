@@ -10,7 +10,7 @@ date: 2026-12-20
 
 - 需求来源：用户口述（2026-12-20 对话，记录于 `docs/apm/memory/20261219-context-compression.md`）；无独立 `prd.md`。
 - 前置规格与实现：`docs/iterations/context-compression/spec.md`（阶段三）及 `beta/context-compression` 分支（HEAD `2e227b5c`）；本迭代独立建 spec，不改前置迭代文档。
-- 目标：在现有程序化压缩基础上改为**五级递进流程**：步骤 1 工具字段截断 + 移除保护区外 reasoning；步骤 2 成对移除保护区外工具调用/结果并用合成 user 占位；步骤 3 保护区外 user/assistant 可见文本按 1500 字符截断并附 History 路径，按老到新循环到达基线即停；步骤 4 可开关的 AGENT 总结阶段（按聚合 token 默认 50k 分批、逐批无工具摘要模型请求，达到基线即停）；步骤 5 消息截断**无条件**兜底（无开关）。
+- 目标：在现有程序化压缩基础上改为**五级递进流程**：步骤 1 工具字段截断 + 移除保护区外 reasoning；步骤 2 成对移除保护区外工具调用/结果并用合成 user 占位；步骤 3 保护区外 user/assistant 可见文本按 1500 字符截断并附 History 路径，按老到新循环到达基线即停；步骤 4 可开关的 AGENT 总结阶段（按聚合 token 默认 50k 分批、逐批无工具摘要模型请求，达到基线即停）；步骤 5 消息截断**无条件**兜底（无开关）。（2026-12-28 修订：步骤 1 与步骤 2 合并为一个激进的轻量步骤，步骤 2 的编号保留但不再单独存在，见「触发与流水线顺序」。）
 - 明确取代：
   - T-C12 及旧非目标「任何情况下都不为压缩发起模型请求」：默认配置（AGENT 总结关闭）下仍成立；开启后步骤 4 会调用摘要模型。
   - 旧两级流程与旧「按回合保护」描述：保护区按消息统一口径（见下）。
@@ -64,7 +64,7 @@ date: 2026-12-20
 
 - 总开关：`features.compact` 与 `config.compact?.enabled !== false` 与策略 `enabled`（沿用）。
 - **占用触发**（校准后总估算 ≥ `compressThreshold`）：进入完整五级流水线。每步完成后重算估算，`<= baselineThreshold` 立即结束。
-- **闲置触发**（`idleMinutes` 到达，且 `idleMinutes > 0`，且当前总估算未达到 `compressThreshold`）：**只执行步骤 1，随后立即结束**（延续 2026-12-19 拍板，不看基线、不执行步骤 2–5、不调用模型）。若同时达到占用阈值，占用触发优先，走完整五级流水线，避免大历史仅做步骤 1 后仍超窗。
+- **闲置触发**（`idleMinutes` 到达，且 `idleMinutes > 0`，且当前总估算未达到 `compressThreshold`）：**只执行步骤 1，随后立即结束**（不看基线、不执行步骤 3–5、不调用模型）。若同时达到占用阈值，占用触发优先，走完整流水线，避免大历史仅做步骤 1 后仍超窗。2026-12-28 起步骤 1 已并入原步骤 2 的成对移除（见下），闲置触发因此也会移除保护区外的旧工具记录；此前「闲置只截断字段、不移除工具记录」的口径（2026-12-19 拍板）由本次合并取代。
 - **手动 `/compact`**：不看压缩阈值，强制进入完整流水线（步骤 1 强制生效；之后各步按基线判断）；时间线分隔行语义不变。
 - **提示过长恢复**：最多两次尝试（沿用 `MAX_REACTIVE_PROGRAMMATIC_ATTEMPTS = 2`）。第一次强制完整流水线（含步骤 4，若开启）；仍失败时第二次跳过步骤 4、以 `dropAllRemovableTurns = true` 在步骤 5 截到保护区边缘后重试；仍失败才报错。
 - **固定开销超限**：系统提示词 + 全部工具定义的校准估算超过 `baselineThreshold` 时，沿用现有错误（`context_compression_overhead_exceeded`，带 `*Estimate` 字段）。该检查必须在**任何步骤 4 摘要模型调用之前**执行，避免白耗模型请求；请求侧 `applyRequestSideContextCompression` 仍保留同一检查。
@@ -74,29 +74,22 @@ date: 2026-12-20
 - **重水合与 rewind 校准（2026-12-21 修复）**：`hydrateMessageHistoryFromSession` 从持久化消息重建运行时（resume、懒历史闸门、rewind、压缩边界重建）时，持久化 assistant 的 provider usage 对应的是当时实际请求前缀；重水合可能恢复未压缩原始历史或按 rewind 切分支，前缀已不同，**不得**继续作为 `TokenEstimateCalibration` 锚点。水合保留 assistant 条目形状但将运行时 `tokens` 清零（`invalidateRuntimeTokenUsage`），原始持久化消息的 `tokens` 不改写；下一次 provider 响应再重新建立锚点。rewind 重建同时清空 `lastAssistantCompletedAtMs`，避免把用户主动回滚后的首轮误判为闲置而只走步骤 1。rewind 后按当前配置重新执行五级流水线即可，不要求与回滚前上下文完全一致；带 `session.revert` 时步骤 4 跳过、步骤 5 走运行时回退路径，下一次 rewind 重新计算。
 - **日志与事件**：步骤 1 沿用 `MicrocompactBoundary` 事件（策略 `local_tool_io_truncate`，不新增契约字段；reasoning 移除统计记日志）；步骤 2/3/4 记 `info/warn` 级 `core.runtime` 日志（事件名含 `compact.tools_removed`、`compact.text_truncated`、`compact.agent_summary.*`）；步骤 4/5 持久化沿用 `CompactBoundary` 与现有 `/compact` 时间线分隔行，不新增 UI 事件类型。
 
-### 步骤 1：工具字段截断 + 移除保护区外 reasoning
+### 步骤 1：成对移除保护区外工具调用/结果 + 移除保护区外 reasoning（2026-12-28 合并）
 
-- 在现有 `maybeLocalMicrocompactMessages` / `maybeLocalMicrocompactRuntimeEntries` 上扩展（可拆出 reasoning 清理 helper）：
-  - 保护区外工具输入字段和工具结果内容按 `fieldCapChars` 截断并带现有占位（保留 `id/name/toolCallId/toolName/isError`，输入保持合法 JSON 对象，幂等标记 `[已截断`）；这部分行为不变，只是保护区口径统一。
-  - **新增**：保护区外 assistant 消息 `content` 中的所有 `type === "reasoning"` 块**整块移除**（不截文本、不改签名/`providerOptions`）；保护区内的 reasoning 与当前工具循环原样保留。
-  - 若移除 reasoning 后 assistant 内容变空且无 `toolCalls`，整条运行条目从工作副本移除；若仍有 `toolCalls` 或可见文本则保留；不因此删除工具调用（步骤 2 处理工具）。
-  - 候选触发与最小节省判断不得因“只有 reasoning 可移除”或无工具候选而提前返回；只要工具截断或 reasoning 移除产生节省就应用并写回。工具字段未截断时事件 stats 的计数为 0。/ 无工具候选时仍可因 reasoning 移除生效。
-- 写回：`runtime/helpers/compact.ts` 的映射不能只按 `toolCallId`；需通过投影消息与源条目索引（或源条目身份）把 reasoning 移除、工具截断写回对应的 `RuntimeMessageEntry` 副本（copy-on-write），同步更新 `messageHistory` 与 `turnRequestState.entries`，保持 `preserveCanonicalContextPrefix`、`filterOutputTokenContinuationEntries`、`invalidateAssistantTokenUsage` 流程。
+原步骤 1（工具字段截断）与原步骤 2（成对移除工具记录）合并为一个激进的轻量步骤：先成对移除，再对剩下无法移除的工具组截断字段。只改运行历史，不落库；所有触发（占用、闲置、手动、提示过长恢复、步骤 5 重建后的重跑）都执行本步，不再受初始阈值门控。
 
-### 步骤 2：移除保护区外工具调用及结果 + 合成 user 占位
+- **成对移除**（`remove-old-tools.ts`）：保护区外助手条目的 `toolCalls` 及其对应 `role:"tool"` 结果条目按 `toolCallId` 成对移除；任一侧在保护区内则整组保留（保护区优先，不拆对）。assistant 移除后为空（无文本、无媒体、无剩余工具调用）则整条移除。每个连续被移除区段前插一条合成 user 占位（`systemReminderAttachmentEntry("context_compression", ...)`，不新建 `role:"system"` 消息）；有 `History` 工具时文案为「较早的工具调用记录已移除，更多内容请使用 History 工具读取原文」，否则为无 History 文案；占位带幂等标记 `[工具记录已移除`。
+- **移除 reasoning**：保护区外 assistant 消息 `content` 中的所有 `type === "reasoning"` 块整块移除（不截文本、不改签名/`providerOptions`）；保护区内的 reasoning 与当前工具循环原样保留。移除后内容为空且无 `toolCalls` 的 assistant 条目整条移除。
+- **字段截断在流水线内不再产生改动**：保护区起点会把「调用在外、结果在内」的工具组整组拉进保护区，所以成对移除之后保护区外不再剩任何工具记录，保护区内的条目又原样保留；`maybeLocalMicrocompactRuntimeEntries` 仍在这之后调用，但只承担 reasoning 移除与 `MicrocompactBoundary` 事件，其字段截断分支（`fieldCapChars` 对工具入参/结果）成为防御性代码。`fieldCapChars` 仍用于步骤 3 的文本截断。`/compact` 的展示文案不再输出计数为 0 的「已截断 0 处工具结果」。
+- 事件与日志：字段截断或 reasoning 移除产生节省时沿用 `MicrocompactBoundary` 事件（策略 `local_tool_io_truncate`）与 `compact.micro.applied` 日志；成对移除记 `compact.tools_removed`（info）。`level1Applied` 表示本步整体（成对移除或字段截断/reasoning 移除任一）是否生效，请求侧据此追加「消息被压缩」提示。- 写回：只修改运行条目副本并同步 `messageHistory` / `turnRequestState.entries`；不修改会话库，原文始终可由 History 读取。
 
-- 仅当步骤 1 后校准估算仍 `> baselineThreshold` 时执行。
-- 范围：保护区外助手条目的 `toolCalls` 及其对应 `role:"tool"` 结果条目（按 `toolCallId` 匹配）。工具调用与其结果必须**成对移除**；若任一侧在保护区内则整组保留（保护区优先，不拆对）。
-- 移除方式：
-  - 从 assistant 的运行条目/内容中删除对应工具调用块/工具调用字段；若 assistant 删除后为空（无文本、无媒体、无剩余工具调用）则移除该 assistant 条目；保留其余文本与媒体。
-  - 成对删除对应工具结果条目。
-  - 把每个连续被移除区段替换为一条**合成 user 占位提示**：复用现有 `systemReminderAttachmentEntry("context_compression", ...)`（provider 投影为 user 提醒/上下文消息），**不新建 `role:"system"` 消息、不伪造 `<system>` 标签**；文案包含「较早的工具调用记录已移除，更多内容请使用 History 工具读取原文」；可调用工具中没有 `History` 时使用无 History 文案（「较早的工具调用记录已移除」）。占位带独立幂等标记（如 `[工具记录已移除`），已在的占位不重复插入。
-  - 占位插在对应连续区段最前面，不能落在剩余工具结果组中间（沿用 `provider-mid-conversation-system` 的组边界保护）。
-- 只修改运行条目副本并同步 `messageHistory` / `turnRequestState.entries`；不修改会话库。若工具调用已被步骤 1 截断输入，仍在步骤 2 整对移除。
+### 步骤 2：（已并入步骤 1，编号保留）
+
+2026-12-28 起本步不再单独存在：成对移除在步骤 1 内无条件执行，不再等步骤 1 后仍超 `baselineThreshold` 才触发。占位文案、位置（连续区段最前、不落入剩余工具组中间）、成对与跨保护区规则见步骤 1。保留编号是为了步骤 3–5、T-V 用例与日志事件名不动。
 
 ### 步骤 3：保护区外 user/assistant 文本截断 + History 路径
 
-- 仅当步骤 2 后仍 `> baselineThreshold` 时执行。
+- 仅当步骤 1 后仍 `> baselineThreshold` 时执行。
 - 范围：保护区外的真实 user/assistant 消息条目中的可见文本（`type === "text"` 块）；跳过 `system`、附件条目、工具条目、合成提醒/占位、`compact_summary` 摘要消息及其他非原始对话条目。
 - 每条消息累计可见文本超过 `fieldCapChars`（默认 1500 字符）时：保留前 `fieldCapChars` 字符及非文本内容块（图片/文件等按原顺序保留），其余文本移除，并追加截断提示后缀：
   - 有 History 工具且能解析来源消息路径：`\n[消息文本已截断：原长 N 字符，更多内容请使用 History 工具读取 <path>]`
@@ -267,8 +260,9 @@ packages/ui/test/contextCompressionForm.test.ts / contextCompressionUi.test.ts #
 
 - T-V1 — blocking: yes — 配置契约：`agentSummaryEnabled` 默认 false、`agentSummaryAggregateTokens` 默认 50000、范围 1000–100000，非法值回落；strict schema 接受缺省/新字段并保留旧配置；core/UI/contracts/shared/services 透传一致（Step 14/21/24）。
 - T-V2 — blocking: yes — 来源 ID 与 History 路径：水合与新消息携带 `sourceMessageId`；路径解析与 History 可见 ordinal 一致、指向原文可读；无 ID/无 History/分支回退/合成条目返回无路径变体，不手写错误序号（Step 15）。
-- T-V3 — blocking: yes — 步骤 1：保护区为最近 N 条运行时消息且工具组整体保护；保护区外 reasoning 整块移除（保留签名语义与保护区内 reasoning），空 assistant 清理；只有 reasoning 可移除时仍生效并写回；工具字段截断行为保持；闲置触发只执行步骤 1 且不调用模型（Step 16/18）。
-- T-V4 — blocking: yes — 步骤 2：保护区外工具调用与结果成对移除；保护区内/跨保护区工具组不拆；占位为合成 user 提醒且插在连续区段最前/不落入剩余工具组中间；无 History 文案不含 History；幂等（Step 17）。
+- T-V3 — blocking: yes — 步骤 1：保护区为最近 N 条运行时消息且工具组整体保护；保护区外 reasoning 整块移除（保留签名语义与保护区内 reasoning），空 assistant 清理；只有 reasoning 可移除时仍生效并写回；闲置触发只执行步骤 1（含成对移除）且不调用模型（Step 16/18）。
+- T-V4 — blocking: yes — 步骤 1 成对移除：保护区外工具调用与结果成对移除；保护区内/跨保护区工具组不拆；占位为合成 user 提醒且插在连续区段最前/不落入剩余工具组中间；无 History 文案不含 History；幂等（Step 17）。
+- T-V21 — blocking: yes — 步骤 1/2 合并（2026-12-28）：成对移除在步骤 1 内无条件执行——占用低于初始阈值、闲置触发时同样移除保护区外的旧工具记录与 reasoning，不再等步骤 1 后仍超基线；成对移除后保护区外不再有工具调用与工具结果条目，原位留下占位；成对移除生效时 `level1Applied` 为真；重复执行不重复插占位；步骤 5 重建后的重跑得到同样的结果；`/compact` 文案在成对移除后不再出现计数为 0 的「已截断」字样（来源：用户要求把只截断字段和成对移除两步合并为一步激进步骤）。
 - T-V5 — blocking: yes — 步骤 3：保护区外 user/assistant 文本截到 1500 字符（保留媒体块顺序/非文本块），后缀含原长与 History 路径；无 History 用无路径文案；从老到新循环到达基线即停；原消息在会话库不变且路径可读全文；重复执行幂等（Step 17）。
 - T-V6 — blocking: yes — 流水线顺序与停止：每步后重算校准估算并在 `<= baseline` 停止；占用触发跑全梯级；手动 `/compact` 强制步骤1后按基线继续；提示过长恢复两次策略；固定开销超限在任何摘要模型调用前报错且不调用模型；五步共用流水线起始的校准 scale（Step 18/20）。
 - T-V7 — blocking: yes — AGENT 总结请求与分批：开关关闭不调用模型；开启后候选排除保护区内/附件/system/摘要消息，按 50k（可配）聚合成批、老→新串行；请求 `tools: []`、不带主 system/tools、纯文本输出；工具调用/空输出拒绝；流式失败降级非流式；任意批失败/超时丢弃未提交摘要并进入步骤 5；取消向上传播；64 批上限触发放弃（Step 19）。

@@ -44,7 +44,8 @@ export const PROGRAMMATIC_COMPACT_SKIPPED_TEXT = "上下文已是最新，无需
 
 /**
  * 强制执行五级程序化压缩（不看压缩阈值与闲置时间），结果立即写回运行中的消息历史：
- * 步骤 1 截短旧工具内容/移除旧 reasoning，步骤 2 移除旧工具记录，步骤 3 截断旧文本，
+ * 步骤 1 成对移除旧工具记录/移除旧 reasoning（已合并，不看初始阈值），步骤 2 已并入步骤 1，
+ * 步骤 3 截断旧文本，
  * 步骤 4 AGENT 总结（默认关闭），步骤 5 未执行成功总结时兜底截断回合。
  * 手动 /compact 与提示过长恢复共用。
  */
@@ -110,7 +111,7 @@ export async function runProgrammaticCompaction(
     ? Math.max(0, (payload.truncatedToolCallIds?.length ?? 0) - payload.clearedToolCallIds.length)
     : 0;
   const parts: string[] = [];
-  if (payload) {
+  if (payload && (payload.clearedMessageCount > 0 || truncatedInputCount > 0)) {
     parts.push(
       `已截断 ${payload.clearedMessageCount} 处工具结果、${truncatedInputCount} 处工具输入`,
     );

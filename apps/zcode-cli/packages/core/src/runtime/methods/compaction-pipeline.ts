@@ -69,10 +69,10 @@ export interface CompactionPipelineResult {
 }
 
 /**
- * 自动/手动/恢复三条入口共用的五级上下文压缩流水线：
- * 1 移除旧 reasoning + 截断工具入参/结果；2 成对移除旧工具记录；3 截断旧文本；
- * 4 AGENT 总结（默认关闭）；5 无条件兜底截断回合（仅在步骤 4 未成功执行时）。
- * 每级结束后重算占用，达到初始阈值即停止。
+ * 自动/手动/恢复三条入口共用的上下文压缩流水线：
+ * 1 成对移除旧工具记录 + 移除旧 reasoning（合并为一步，不看初始阈值）；2 已并入 1，编号保留；
+ * 3 截断旧文本；4 AGENT 总结（默认关闭）；5 无条件兜底截断回合（仅在步骤 4 未成功执行时）。
+ * 步骤 1 之后的每级结束后重算占用，达到初始阈值即停止。
  */
 export async function runCompactionPipeline(
   input: CompactionPipelineInput,
@@ -133,7 +133,10 @@ export async function runCompactionPipeline(
   });
   let working = steps.entries;
   let currentTokens = steps.tokenCount;
-  const { level1Applied, toolRemovalApplied, textTruncationApplied } = steps;
+  // 步骤 1 = 成对移除旧工具记录 + 字段截断/reasoning 移除：任一生效都算这一级应用，
+  // 请求侧据此追加「消息被压缩」提示。
+  const level1Applied = steps.level1Applied || steps.toolRemovalApplied;
+  const { toolRemovalApplied, textTruncationApplied } = steps;
   const { removedToolCallCount, textTruncatedCount } = steps;
   const payload = steps.payload;
 
@@ -143,12 +146,12 @@ export async function runCompactionPipeline(
       entries: working,
       changed: level1Applied,
       level1Applied,
-      toolRemovalApplied: false,
+      toolRemovalApplied,
       textTruncationApplied: false,
       summaryApplied: false,
       truncationApplied: false,
       ...(payload ? { payload } : {}),
-      removedToolCallCount: 0,
+      removedToolCallCount,
       textTruncatedCount: 0,
       preTokenCount,
       postTokenCount: currentTokens,
