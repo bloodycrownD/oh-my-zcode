@@ -1725,7 +1725,7 @@ test("检索过程中收到中止信号时抛出中止，而不是继续跑完",
 
 // ─── 存储层下推检索 ────────────────────────────────────────────────────────────
 
-test("存储层能下推时：只为命中的会话加载消息，不受跨会话加载预算限制", async () => {
+test("存储层能下推时：只为命中的会话加载消息，未命中的会话不计入加载量", async () => {
   const sessions = [];
   const messagesBySession = {};
   for (let index = 0; index < 40; index += 1) {
@@ -1846,4 +1846,114 @@ test("存储层下推：限定路径只检索该子树的会话，glob 仍生效
   );
   assert.equal(truncated.status, "success");
   assert.match(truncated.note, /results are incomplete/);
+});
+
+// ─── 下推检索的内存上限 ────────────────────────────────────────────────────────
+
+/** 按正文子串筛出命中的下推 loader；行为对齐 SQLite 侧的 literal 检索。 */
+function pushdownLoader(data, calls = { loadSessions: 0, loadMessages: [], searchInputs: [] }) {
+  return {
+    ...makeLoader(data, calls),
+    searchSessionText: async (input) => {
+      calls.searchInputs.push(input);
+      const hits = [];
+      for (const sessionId of input.sessionIDs ?? Object.keys(data.messagesBySession)) {
+        for (const message of data.messagesBySession[sessionId] ?? []) {
+          for (const part of message.parts) {
+            if (part.type !== "text" || !part.text.includes(input.pattern)) continue;
+            hits.push({
+              sessionID: sessionId,
+              messageID: message.info.id,
+              partID: part.id,
+              role: message.info.role,
+              text: part.text,
+            });
+          }
+        }
+      }
+      return { hits, truncated: false };
+    },
+  };
+}
+
+test("存储层下推：只加载直接命中的会话，命中会话的父/兄弟/子会话不再跟着进内存", async () => {
+  const plain = (id, count) =>
+    Array.from({ length: count }, (_, index) =>
+      textMessage(id, "user", `msg_${id}_${index}`, `plain ${index}`),
+    );
+  const data = {
+    sessions: [
+      sessionInfo("sess_prune_root"),
+      sessionInfo("sess_prune_hit", { parentID: "sess_prune_root", taskType: "subagent_child" }),
+      sessionInfo("sess_prune_miss", { parentID: "sess_prune_root", taskType: "subagent_child" }),
+      sessionInfo("sess_prune_quiet", { parentID: "sess_prune_hit", taskType: "subagent_child" }),
+      sessionInfo("sess_prune_other"),
+      sessionInfo("sess_prune_nested", {
+        parentID: "sess_prune_other",
+        taskType: "subagent_child",
+      }),
+    ],
+    messagesBySession: {
+      sess_prune_root: plain("sess_prune_root", 30),
+      sess_prune_hit: [
+        textMessage("sess_prune_hit", "user", "msg_hit_0", "prune needle alpha"),
+        ...plain("sess_prune_hit", 30),
+      ],
+      sess_prune_miss: plain("sess_prune_miss", 30),
+      sess_prune_quiet: plain("sess_prune_quiet", 30),
+      // 命中只落在子会话上：父会话自己的正文没有命中，也不该被加载。
+      sess_prune_other: plain("sess_prune_other", 30),
+      sess_prune_nested: [
+        textMessage("sess_prune_nested", "user", "msg_nested_0", "prune needle beta"),
+      ],
+    },
+  };
+  const calls = { loadSessions: 0, loadMessages: [], searchInputs: [] };
+  const output = await grepHistory(
+    HistoryGrepParamSchema.parse({ path: "/", pattern: "prune needle" }),
+    pushdownLoader(data, calls),
+  );
+  assert.equal(output.status, "success");
+  assert.equal(output.totalCount, 2);
+  assert.deepEqual(
+    output.matches.map((match) => match.path),
+    [
+      "/sessions/sess_prune_other/children/sess_prune_nested/messages/0001.user.md",
+      "/sessions/sess_prune_root/children/sess_prune_hit/messages/0001.user.md",
+    ],
+  );
+  assert.deepEqual([...calls.loadMessages].sort(), ["sess_prune_hit", "sess_prune_nested"]);
+});
+
+test("存储层下推：命中会话的正文总量超过跨会话预算时返回可读失败并列出可收窄的会话", async () => {
+  const { HISTORY_MAX_MESSAGES_ACROSS_SESSIONS } =
+    await import("../src/session-context/history-render.js");
+  const perSession = Math.ceil(HISTORY_MAX_MESSAGES_ACROSS_SESSIONS / 3);
+  const sessions = [];
+  const messagesBySession = {};
+  for (let index = 0; index < 5; index += 1) {
+    const id = `sess_cap_${index}`;
+    sessions.push(sessionInfo(id));
+    messagesBySession[id] = Array.from({ length: perSession }, (_, messageIndex) =>
+      textMessage(
+        id,
+        "user",
+        `msg_cap_${index}_${messageIndex}`,
+        messageIndex === 0 ? "cap needle" : `plain ${messageIndex}`,
+      ),
+    );
+  }
+  const calls = { loadSessions: 0, loadMessages: [], searchInputs: [] };
+  const output = await grepHistory(
+    HistoryGrepParamSchema.parse({ path: "/", pattern: "cap needle" }),
+    pushdownLoader({ sessions, messagesBySession }, calls),
+  );
+  assert.equal(output.status, "failed");
+  assert.match(output.error, /Search scope is too large/);
+  // 失败信息要告诉调用方该往哪个会话收窄，而不是只说「缩小范围」。
+  assert.match(output.error, /sess_cap_\d/);
+  assert.match(output.error, /\/sessions\/<sessionId>\/messages/);
+  // 超限后立刻停下：5 个命中会话不会全部读完。
+  assert.ok(calls.loadMessages.length < 5, `实际加载了 ${calls.loadMessages.length} 个会话`);
+  assert.ok(calls.loadMessages.length > 0);
 });

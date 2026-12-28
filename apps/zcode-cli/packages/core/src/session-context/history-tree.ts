@@ -46,6 +46,11 @@ export interface HistoryDirDeps {
   loadMessages: HistoryMessagesLoader;
   /** 每进入一个子目录前调用：检索层用来让出事件循环并检查中止。 */
   onVisit?: () => Promise<void>;
+  /**
+   * 枚举出子目录后决定是否进入；返回 false 的子树连同它的消息加载一起跳过。
+   * 下推检索用它只走进有命中的会话，命中会话的父/兄弟/子会话不再跟着进内存。
+   */
+  shouldVisit?: (node: HistoryVirtualDirNode) => boolean;
 }
 
 export function isHistoryFileNode(node: HistoryVirtualNode): node is HistoryVirtualFileNode {

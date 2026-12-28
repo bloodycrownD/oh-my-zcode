@@ -38,9 +38,9 @@ export const HISTORY_MAX_MESSAGES_ACROSS_SESSIONS = 20_000;
 
 export class HistoryScopeTooLargeError extends Error {
   readonly limit: number;
-  constructor(limit: number) {
+  constructor(limit: number, hint?: string) {
     super(
-      `Search scope is too large: more than ${limit.toLocaleString("en-US")} messages had to be loaded across sessions. Narrow the path to a single session (for example /self, /sessions/<id>/messages) or add a glob.`,
+      `Search scope is too large: more than ${limit.toLocaleString("en-US")} messages had to be loaded across sessions. Narrow the path to a single session (for example /self, /sessions/<id>/messages) or add a glob.${hint ? ` ${hint}` : ""}`,
     );
     this.name = "HistoryScopeTooLargeError";
     this.limit = limit;

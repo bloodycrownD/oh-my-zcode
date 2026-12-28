@@ -44,6 +44,7 @@ export async function walkVirtualFiles(
     files.push(...contents.entries.filter((entry) => entry.kind === "file"));
     for (const child of contents.children) {
       if (!insideBranches && child.kind === "branch" && child.branch === "active") continue;
+      if (deps.shouldVisit && !deps.shouldVisit(child)) continue;
       await deps.onVisit?.();
       await visit(child);
     }

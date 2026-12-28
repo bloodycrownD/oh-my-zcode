@@ -1,5 +1,5 @@
 import type { SessionId } from "@zcode/contracts";
-import type { HistoryLoadBudget } from "./history-render.js";
+import { HistoryScopeTooLargeError, type HistoryLoadBudget } from "./history-render.js";
 import { matchHistoryGlob } from "./history-glob.js";
 import {
   compareHistoryPaths,
@@ -91,28 +91,51 @@ export async function collectStoreSearchedFiles(input: {
     : undefined;
   const hitKeys = new Set(result.hits.map((hit) => `${hit.sessionID}\u0000${hit.messageID}`));
   if (hitKeys.size === 0) return { files: [], note };
+  const hitSessionIds = new Set<string>(result.hits.map((hit) => hit.sessionID));
   const files: HistoryDirEntry[] = [];
-  for (const entry of entries) {
-    await input.budget.tick();
-    const subtree = new Set(sessionSubtreeIds(entry));
-    if (!result.hits.some((hit) => subtree.has(hit.sessionID))) continue;
-    const walked = await walkVirtualFiles(entry, {
-      loadMessages: input.loadMessages,
-      onVisit: () => input.budget.tick(),
-    });
-    for (const file of walked) {
-      const ref = file.file;
-      if (!ref || ref.file !== "message" || ref.messageID === undefined) continue;
-      if (!hitKeys.has(`${ref.sessionId}\u0000${ref.messageID}`)) continue;
-      if (input.glob !== undefined && !matchesGlob(file.path, input.resolved.path, input.glob)) {
-        continue;
+  try {
+    for (const entry of entries) {
+      await input.budget.tick();
+      const subtree = new Set(sessionSubtreeIds(entry));
+      if (!result.hits.some((hit) => subtree.has(hit.sessionID))) continue;
+      const walked = await walkVirtualFiles(entry, {
+        loadMessages: input.loadMessages,
+        onVisit: () => input.budget.tick(),
+        shouldVisit: (node) =>
+          node.kind === "children" || node.kind === "forks"
+            ? sessionSubtreeIds(node).some((id) => hitSessionIds.has(id))
+            : "sessionNode" in node && hitSessionIds.has(node.sessionNode.session.id),
+      });
+      for (const file of walked) {
+        const ref = file.file;
+        if (!ref || ref.file !== "message" || ref.messageID === undefined) continue;
+        if (!hitKeys.has(`${ref.sessionId}\u0000${ref.messageID}`)) continue;
+        if (input.glob !== undefined && !matchesGlob(file.path, input.resolved.path, input.glob)) {
+          continue;
+        }
+        files.push(file);
       }
-      files.push(file);
     }
+  } catch (error) {
+    // 命中会话自身的正文就能超过预算（长会话带着大量工具输出的子会话）。从根路径发起时调用方
+    // 看不到是哪些会话命中，失败信息里点名，下一次才能直接收窄到具体会话。
+    if (error instanceof HistoryScopeTooLargeError) {
+      throw new HistoryScopeTooLargeError(error.limit, describeHitSessions(hitSessionIds));
+    }
+    throw error;
   }
   // 与 walkVirtualFiles 的返回保持同一顺序，files_with_matches / count 模式按路径列出。
   files.sort((left, right) => compareHistoryPaths(left.path, right.path));
   return { files, note };
+}
+
+const HIT_SESSIONS_LISTED = 6;
+
+function describeHitSessions(hitSessionIds: ReadonlySet<string>): string {
+  const ids = [...hitSessionIds].sort();
+  const shown = ids.slice(0, HIT_SESSIONS_LISTED).join(", ");
+  const rest = ids.length - Math.min(ids.length, HIT_SESSIONS_LISTED);
+  return `${ids.length.toLocaleString("en-US")} session(s) matched; narrow the path to one of them (path=/sessions/<sessionId>/messages): ${shown}${rest > 0 ? ` (+${rest} more)` : ""}`;
 }
 
 /**
