@@ -108,6 +108,7 @@
     "test:turn-manifest-store": "node --import tsx --test scripts/test-turn-manifest-store.mjs",
     "test:session-message-index": "node --import tsx --test scripts/test-session-message-index.mjs",
     "test:active-branch-tail": "node --import tsx --test scripts/test-active-branch-tail.mjs",
+    "test:windows-git-bash-discovery": "node --import tsx --test scripts/test-windows-git-bash-discovery.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint src",
     "lint:fix": "oxlint --write src"
