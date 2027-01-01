@@ -29,6 +29,8 @@ user:
 assistant:
 按 agile-dev 流程：建分支 `fix/upstream-selective-backport`，两路只读探索后三路实现子代理并行（CLI 关闭信号；三条 UI 修复；个性化）。探索报告称 `beginShutdown` 有早退，实际没有，以代码为准。项目规则要求设置页自动保存，因此个性化不照搬上游的保存/取消，改为防抖 600ms + 最长 2s + 失焦/卸载 flush，失败 toast 并回滚；服务层用 `withFileLock` + `atomicWritePrivateTextFile`，路径每次调用解析且只认 HOME/USERPROFILE。
 
+桌面实机验收（隔离环境：临时 HOME + `ZCODE_DESKTOP_USER_DATA_DIR`，dev 实例自带 9229；驱动脚本 `.cu-shots/e2e-personalization.mjs`）：个性化出现在「Agent 能力」首项、无保存按钮；输入后防抖落盘到 `<HOME>/.omz/AGENTS.md`、切走再回来内容保留、失焦保存、把文件换成目录制造写入失败后 toast「保存失败，已恢复为上次保存的内容」且编辑器回滚、30 万字符超限显示提示且不写文件。四条缺陷修复未做实机验证（均为边界路径）。
+
 提交：4c8dc02f（关闭信号）、c2e53c2f、bad3780a、f6d67517（三条 UI 修复）、2a092a20 与 7ecbfab0（个性化）、41784874（用例登记进 test:v4-perf）。门禁实跑：根 typecheck 通过、架构检查 0 违规、i18n 键集一致（5638）、新测试 31 例通过（1 例 Windows 跳过）、改动文件零新增 lint 告警。
 
 assistant:
