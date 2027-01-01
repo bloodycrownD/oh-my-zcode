@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { shouldExposeE2EStoreBridge } from "@/lib/e2eStoreBridge.js";
 
 /**
  * 打开“模型调用轨迹”侧边栏的请求桥接 store。
@@ -49,6 +50,7 @@ export const useModelTrajectoryStore = create<ModelTrajectoryStoreState>((set) =
 // E2E 需要在双 workspace 壳中直接验证 request bridge → 目标 workspace side pane 的完整链路。
 // Header 菜单只绑定当前 header 的 activeTaskId，不能作为分屏壳（split pane）的稳定测试入口；
 // 与 __zcodeSessionStoreE2E 保持同一模式，暴露 store 本身而不是另造测试专用业务实现。
-if (typeof window !== "undefined") {
+// 生产环境不得暴露可变全局 store，改由 shouldExposeE2EStoreBridge 门禁（仅 WDIO 显式打开）。
+if (shouldExposeE2EStoreBridge()) {
   window.__zcodeModelTrajectoryStoreE2E = useModelTrajectoryStore;
 }
