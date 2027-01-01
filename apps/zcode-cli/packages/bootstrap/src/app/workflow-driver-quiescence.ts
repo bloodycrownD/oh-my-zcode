@@ -114,6 +114,8 @@ export function releaseActorSessions(
     state.cancelRedrive?.();
     state.cancelRedrive = undefined;
     ledger.noteDisposed(state.sessionId, state.turn);
+    // 先立即发出关闭信号，让标题生成等模型请求马上中止，而不是等 turn 落盘后才关。
+    state.runtime.beginShutdown?.();
     const close = (): void => closeActorRuntime(deps, state);
     if (state.turn === undefined) close();
     else state.turn.then(close, close);

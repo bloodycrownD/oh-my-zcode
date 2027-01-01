@@ -160,6 +160,7 @@ export interface AgentRuntimeInternal
   lastPermissionGrantId?: string;
   queueAutoDrain: boolean;
   queueExternalDrainActive: boolean;
+  readonly shutdownSignal: AbortSignal;
   shuttingDown: boolean;
   backgroundTaskNotificationsSealed: boolean;
   backgroundTaskNotificationSealReason?: BackgroundTaskNotificationSealReason;
