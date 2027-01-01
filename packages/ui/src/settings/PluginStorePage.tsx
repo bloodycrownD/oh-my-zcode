@@ -134,7 +134,10 @@ export function PluginStorePage({
       official &&
       claimMarketplaceAutoRefresh(ZCODE_OFFICIAL_PLUGIN_MARKETPLACE_ID, official.lastUpdated)
     ) {
-      void updateMarketplace(ZCODE_OFFICIAL_PLUGIN_MARKETPLACE_ID, pluginManagementService);
+      // 后台自动刷新不参与共享 operationId/error 竞争，避免覆盖或吞掉用户「添加来源」等前台操作的失败提示。
+      void updateMarketplace(ZCODE_OFFICIAL_PLUGIN_MARKETPLACE_ID, pluginManagementService, {
+        background: true,
+      });
     }
   }, [marketplaces, pluginManagementService, updateMarketplace]);
 
