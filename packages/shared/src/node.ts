@@ -3,6 +3,11 @@
  *
  * This subpath must not be imported by renderer/browser bundles.
  */
+export {
+  discoverWindowsGitBash,
+  type WindowsGitBashDiscoveryOptions,
+  type WindowsGitBashInstallation,
+} from "./node/windowsGitBashDiscovery/contract.js";
 export { acquireFileLock } from "./node/atomicFileLock.js";
 export { scanOfficialPluginCacheRoots } from "./node/officialPluginCache.js";
 export {
