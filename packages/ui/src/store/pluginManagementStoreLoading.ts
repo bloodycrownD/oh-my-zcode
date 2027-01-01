@@ -13,17 +13,29 @@ function buildWorkspaceKey(workspacePath: string, workspaceIdentity: string | nu
 
 const inFlightLoads = new Map<string, Promise<void>>();
 
+export interface RunWorkspaceOperationOptions {
+  /**
+   * 后台自动刷新（如进入插件商店时的目录刷新）不参与共享 operationId/error 的竞争：
+   * 不占用忙碌指示器、不清空也不覆盖前台操作（如「添加来源」）的错误态，失败只记日志。
+   */
+  background?: boolean;
+}
+
 export async function runWorkspaceOperation(
   set: (partial: Partial<PluginManagementState>) => void,
   get: () => PluginManagementState,
   pluginService: IPluginManagementService,
   operationId: string,
   operation: (workspace: { workspacePath: string; workspaceIdentity?: string }) => Promise<void>,
+  options?: RunWorkspaceOperationOptions,
 ): Promise<boolean> {
+  const background = options?.background === true;
   const { workspacePath, workspaceIdentity, configScope } = get();
   if (!workspacePath) return false;
   const operationVersion = get().operationVersion + 1;
-  set({ operationId, operationVersion, error: null, lastFailedPluginId: null });
+  if (!background) {
+    set({ operationId, operationVersion, error: null, lastFailedPluginId: null });
+  }
   const isCurrentContext = (): boolean => {
     const current = get();
     return (
@@ -47,9 +59,18 @@ export async function runWorkspaceOperation(
       workspaceIdentity,
       configScope,
       pluginService,
+      ...(background ? { reportErrors: false } : {}),
     });
     return isCurrentContext();
   } catch (error) {
+    if (background) {
+      // 后台刷新失败不写共享 error，避免吞掉或覆盖前台操作的失败提示。
+      logger.warn("[plugins] background operation failed", {
+        operationId,
+        error: toMessage(error),
+      });
+      return false;
+    }
     // marketplace add/update 等通用操作失败：无插件目标，归属清空。
     logger.error("[plugins] operation failed", { operationId, error: toMessage(error) });
     // 旧操作不能覆盖同一配置层中新操作的错误态；只有仍持有可见 operationId 的操作才回写。
@@ -62,7 +83,12 @@ export async function runWorkspaceOperation(
     // Scope/workspace 切换后当前上下文可能已经变化，不能再用 isCurrentContext 判断；
     // 只要 operationId 仍然属于这次已结束的操作，就应该清掉它。否则用户在 User
     // 配置保存完成、刷新尚未结束时切到 Workspace，新的配置视图会一直被旧操作锁成只读。
-    if (get().operationId === operationId && get().operationVersion === operationVersion) {
+    // 后台刷新从未写入 operationId，因此也不清理它。
+    if (
+      !background &&
+      get().operationId === operationId &&
+      get().operationVersion === operationVersion
+    ) {
       set({ operationId: null });
     }
   }
@@ -76,6 +102,8 @@ export async function loadInto(
     workspaceIdentity: string | null;
     configScope: ZCodePluginScope | null;
     pluginService: IPluginManagementService;
+    /** false 时加载失败只记日志，不写共享 error（后台刷新用），默认写。 */
+    reportErrors?: boolean;
   },
 ): Promise<void> {
   const workspaceKey = buildWorkspaceKey(params.workspacePath, params.workspaceIdentity);
@@ -109,6 +137,7 @@ async function runLoadInto(
     configScope: ZCodePluginScope | null;
     workspaceKey: string;
     pluginService: IPluginManagementService;
+    reportErrors?: boolean;
   },
 ): Promise<void> {
   const setIfCurrent = (partial: Partial<PluginManagementState>): void => {
@@ -183,6 +212,14 @@ async function runLoadInto(
         lastFailedPluginId: null,
         error: listError instanceof Error ? listError.message : String(listError),
       });
+      if (params.reportErrors === false) {
+        // 后台刷新加载失败只更新加载态，不写共享 error，避免覆盖前台操作（如添加来源）的失败提示。
+        setIfCurrent({
+          loading: false,
+          marketplaceAvailabilityKnown: false,
+        });
+        return;
+      }
       setIfCurrent({
         loading: false,
         marketplaceAvailabilityKnown: false,

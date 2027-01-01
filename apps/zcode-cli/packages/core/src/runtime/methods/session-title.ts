@@ -98,7 +98,8 @@ function maybeStartSessionTitleGenerationFromSeed(
         module: "core.runtime",
         status: "failed",
       });
-      if (options.goalSummaryTargetID) {
+      // 关闭中止模型请求属于预期取消，不再写兜底目标标题，避免关闭途中再写会话/目标。
+      if (options.goalSummaryTargetID && !this.shuttingDown) {
         await persistFallbackGoalSummaryTitle.call(this, {
           objective: input,
           reason: "session_title_generation_failed",
@@ -119,11 +120,12 @@ function maybeStartSessionTitleGenerationFromSeed(
   return true;
 }
 
-function shouldAttemptSessionTitleGeneration(
+export function shouldAttemptSessionTitleGeneration(
   runtime: AgentRuntimeInternal,
   input: string,
   options: { bypassShortInputGuard?: boolean } = {},
 ): boolean {
+  if (runtime.shuttingDown) return false;
   if (runtime.sessionTitleGenerationAttempted) return false;
   if (runtime.config.titleGeneration?.enabled === false) return false;
   if (!runtime.config.titleGeneration) return false;

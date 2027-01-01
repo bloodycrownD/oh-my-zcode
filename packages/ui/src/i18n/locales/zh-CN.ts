@@ -3288,6 +3288,17 @@ const zhCN: Record<string, string> = {
   "settings.skills.diagnostics.code.skill_duplicate_name": "同名技能已被忽略",
   "settings.skills.diagnostics.code.skill_too_large": "SKILL.md 体积过大已截断",
   "settings.skills.diagnostics.code.skill_not_found": "技能未找到",
+  "settings.personalization.title": "个性化",
+  "settings.personalization.description":
+    "添加自定义指令来个性化 Agent 的回复，指令会应用到你本机 Agent 的后续会话",
+  "settings.personalization.placeholder": "添加自定义指令…",
+  "settings.personalization.editorLabel": "个性化指令编辑器",
+  "settings.personalization.loadFailed": "读取个性化指令失败，请查看日志",
+  "settings.personalization.localOnly": "个性化指令仅支持在本地桌面端设置",
+  "settings.personalization.saveFailed": "保存失败，已恢复为上次保存的内容，请查看日志",
+  "settings.personalization.sizeCount": "{used} / {limit}",
+  "settings.personalization.sizeOverLimit":
+    "内容超出 Agent 读取上限 100 KB，超出部分不会生效；请精简。",
   "settings.subagents.title": "子智能体",
   "settings.contextCompression.title": "上下文压缩",
   "settings.contextCompression.enabled": "启用上下文压缩",

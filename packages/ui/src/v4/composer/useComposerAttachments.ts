@@ -6,7 +6,9 @@ import type { AttachmentRef } from "@zcode/shared/zcode-protocol-v4";
 import { WORKSPACE_FILE_DRAG_MIME } from "@/lib/workspaceFileDrag.js";
 import {
   MAX_CHAT_ATTACHMENTS,
+  MissingInlineImageContentError,
   MissingInlinePdfContentError,
+  OversizedInlineImageAttachmentError,
   OversizedInlinePdfAttachmentError,
   OversizedInlineVideoAttachmentError,
   createChatComposerAttachment,
@@ -402,34 +404,50 @@ export function useComposerAttachments(
           (candidate) => candidate.id === attachmentId,
         );
         if (!current) return;
-        // 结构化超限错误在 UI 层按 locale 格式化（与 chatAttachments 序列化边界约定一致）。
+        // 结构化超限/缺内容错误在 UI 层按 locale 格式化（与 chatAttachments 序列化边界约定一致）。
+        // 图片错误此前没有分支，会落入 error.message 把内部错误码直接展示给用户，
+        // 因此放在 video 分支之前优先格式化成可读文案。
         const message =
-          error instanceof OversizedInlineVideoAttachmentError
+          error instanceof OversizedInlineImageAttachmentError
             ? intl.formatMessage(
-                { id: "chat.attachments.oversizedInlineVideo" },
+                { id: "chat.attachments.oversizedInlineImage" },
                 {
                   filename: error.filename,
                   size: formatAttachmentSize(error.sizeBytes),
                   maxSize: formatAttachmentSize(error.maxSizeBytes),
                 },
               )
-            : error instanceof OversizedInlinePdfAttachmentError
+            : error instanceof MissingInlineImageContentError
               ? intl.formatMessage(
-                  { id: "chat.attachments.oversizedInlinePdf" },
-                  {
-                    filename: error.filename,
-                    size: formatAttachmentSize(error.sizeBytes),
-                    maxSize: formatAttachmentSize(error.maxSizeBytes),
-                  },
+                  { id: "chat.attachments.missingInlineImageContent" },
+                  { filename: error.filename },
                 )
-              : error instanceof MissingInlinePdfContentError
+              : error instanceof OversizedInlineVideoAttachmentError
                 ? intl.formatMessage(
-                    { id: "chat.attachments.missingInlinePdfContent" },
-                    { filename: error.filename },
+                    { id: "chat.attachments.oversizedInlineVideo" },
+                    {
+                      filename: error.filename,
+                      size: formatAttachmentSize(error.sizeBytes),
+                      maxSize: formatAttachmentSize(error.maxSizeBytes),
+                    },
                   )
-                : error instanceof Error
-                  ? error.message
-                  : String(error);
+                : error instanceof OversizedInlinePdfAttachmentError
+                  ? intl.formatMessage(
+                      { id: "chat.attachments.oversizedInlinePdf" },
+                      {
+                        filename: error.filename,
+                        size: formatAttachmentSize(error.sizeBytes),
+                        maxSize: formatAttachmentSize(error.maxSizeBytes),
+                      },
+                    )
+                  : error instanceof MissingInlinePdfContentError
+                    ? intl.formatMessage(
+                        { id: "chat.attachments.missingInlinePdfContent" },
+                        { filename: error.filename },
+                      )
+                    : error instanceof Error
+                      ? error.message
+                      : String(error);
         const transient = isTransientAttachmentUploadError(error);
         if (transient && current.autoRetryCount < 1) {
           updateItem(targetScopeKey, attachmentId, (item) => ({

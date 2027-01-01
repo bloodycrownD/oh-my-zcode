@@ -3507,6 +3507,18 @@ const enUS: Record<string, string> = {
   "settings.skills.diagnostics.code.skill_duplicate_name": "Duplicate skill name ignored",
   "settings.skills.diagnostics.code.skill_too_large": "SKILL.md too large; content truncated",
   "settings.skills.diagnostics.code.skill_not_found": "Skill not found",
+  "settings.personalization.title": "Personalization",
+  "settings.personalization.description":
+    "Add custom instructions to personalize Agent responses. Instructions apply to future sessions of the local Agent",
+  "settings.personalization.placeholder": "Add custom instructions...",
+  "settings.personalization.editorLabel": "Custom instructions editor",
+  "settings.personalization.loadFailed": "Failed to load custom instructions. Check the logs",
+  "settings.personalization.localOnly": "Custom instructions can only be set on the local desktop",
+  "settings.personalization.saveFailed":
+    "Failed to save. Restored the last saved content. Check the logs",
+  "settings.personalization.sizeCount": "{used} / {limit}",
+  "settings.personalization.sizeOverLimit":
+    "Content exceeds the 100 KB limit the Agent reads; anything beyond it is ignored. Trim it.",
   "settings.subagents.title": "Subagents",
   "settings.contextCompression.title": "Context compression",
   "settings.contextCompression.enabled": "Enable context compression",

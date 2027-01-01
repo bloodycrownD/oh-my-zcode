@@ -12,6 +12,7 @@ export type SettingsSectionId =
   | "skill"
   | "plugins"
   | "usage"
+  | "personalization"
   | "subagents"
   | "contextCompression"
   | "commands"
@@ -70,6 +71,7 @@ function isSettingsSectionId(value: string): value is SettingsSectionId {
     value === "skill" ||
     value === "plugins" ||
     value === "usage" ||
+    value === "personalization" ||
     value === "subagents" ||
     value === "commands" ||
     value === "hooks" ||

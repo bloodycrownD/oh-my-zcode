@@ -15,7 +15,8 @@
   "scripts": {
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
-    "test:context-compression": "tsx --tsconfig tsconfig.json --test test/contextCompressionUi.test.ts"
+    "test:context-compression": "tsx --tsconfig tsconfig.json --test test/contextCompressionUi.test.ts",
+    "test:personalization": "tsx --tsconfig tsconfig.json --test test/personalizationAutosave.test.ts"
   },
   "dependencies": {
     "@aiden0z/pptx-renderer": "1.2.4",

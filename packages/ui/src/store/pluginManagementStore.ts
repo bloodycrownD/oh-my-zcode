@@ -59,6 +59,7 @@ export interface PluginManagementState {
   updateMarketplace: (
     marketplace: string | null,
     pluginService: IPluginManagementService,
+    options?: { background?: boolean },
   ) => Promise<boolean>;
   removeMarketplace: (
     marketplace: string,
@@ -200,7 +201,8 @@ export const usePluginManagementStore = create<PluginManagementState>((set, get)
     );
   },
 
-  async updateMarketplace(marketplace, pluginService) {
+  async updateMarketplace(marketplace, pluginService, options) {
+    const background = options?.background === true;
     let refreshError: string | null = null;
     const succeeded = await runWorkspaceOperation(
       set,
@@ -225,8 +227,17 @@ export const usePluginManagementStore = create<PluginManagementState>((set, get)
           });
         }
       },
+      options,
     );
     if (succeeded && refreshError) {
+      if (background) {
+        // 后台自动刷新不写共享 error，避免覆盖前台操作（如添加来源）的失败提示。
+        logger.warn("[plugins] background marketplace refresh partially failed", {
+          marketplace,
+          error: refreshError,
+        });
+        return false;
+      }
       // 列表刷新失败无插件目标，归属清空（不指向任何插件）。
       set({ error: refreshError, lastFailedPluginId: null });
       return false;

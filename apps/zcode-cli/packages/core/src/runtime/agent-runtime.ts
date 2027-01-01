@@ -226,6 +226,8 @@ export class AgentRuntime {
   // 暂停队列恢复后由 CLI 按投影 FIFO 逐项提升。这个窗口内禁止 core 只看当前
   // activeTurn.pendingInputs 做行内 drain，否则新入队消息会越过仍留在投影中的旧暂停项。
   private queueExternalDrainActive = false;
+  // 标题生成等辅助模型请求跨 turn 存活，runtime 关闭时必须能随 shutdownSignal 一并取消。
+  private readonly shutdownController = new AbortController();
   private shuttingDown = false;
   private backgroundTaskNotificationsSealed = false;
   private backgroundTaskNotificationSealReason?: "subagent_terminal" | "subagent_cancelled";
@@ -322,10 +324,16 @@ export class AgentRuntime {
     }
   }
 
+  get shutdownSignal(): AbortSignal {
+    return this.shutdownController.signal;
+  }
+
   beginShutdown(): void {
     // ExecutionPort.close() 会把后台 Bash 收口为 cancelled；若允许
     // teardown terminal event 再唤醒模型，并与随后关闭的 session store 竞态。
     this.shuttingDown = true;
+    // 标题生成等辅助请求不随 turn 结束，必须由 runtime 级信号统一中止，避免关闭后继续占用模型。
+    this.shutdownController.abort(new Error("Session runtime closed"));
     // 关闭单个 session 后进程仍存活，
     // 因此必须先终止该 runtime 的 Extraction，不能只在超时后放弃等待。
     this.memoryExtractionScheduler?.shutdown();

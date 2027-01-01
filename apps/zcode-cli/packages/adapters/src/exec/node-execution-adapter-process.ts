@@ -65,7 +65,7 @@ export class NodeExecutionAdapterProcess extends NodeExecutionAdapterResults {
       platform: this.platform,
       processEnv: this.processEnv,
     });
-    const resolvedCommand = resolveExecutionCommand(request.command, {
+    const resolvedCommand = await resolveExecutionCommand(request.command, {
       cwd: request.cwd,
       env,
       platform: this.platform,
@@ -115,7 +115,7 @@ export class NodeExecutionAdapterProcess extends NodeExecutionAdapterResults {
         ? requestWithSources.command.mode === "shell"
           ? applyResolvedShellCommand(resolvedShell, requestWithSources.command.command)
           : resolvedShell
-        : resolveExecutionCommand(capturePlan.command, {
+        : await resolveExecutionCommand(capturePlan.command, {
             cwd: request.cwd,
             env,
             platform: this.platform,

@@ -19,7 +19,8 @@
     "test:model-trajectory-head": "tsx --test test/modelTrajectoryHead.test.ts",
     "test:ui-locale-spawn-env": "tsx --test test/buildUiLocaleSpawnEnv.test.ts",
     "test:task-running-reconcile": "tsx --test test/taskRunningReconcile.test.ts",
-    "test:context-compression": "tsx --test test/contextCompressionAdapter.test.ts"
+    "test:context-compression": "tsx --test test/contextCompressionAdapter.test.ts",
+    "test:personalization": "tsx --test test/personalizationUserInstructions.test.ts"
   },
   "dependencies": {
     "@zcode/provider": "workspace:*",

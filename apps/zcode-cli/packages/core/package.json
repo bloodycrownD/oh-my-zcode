@@ -45,6 +45,7 @@
     "test:session-persistence-dedupe": "tsx --test scripts/test-session-persistence-dedupe.mjs",
     "test:lazy-history": "tsx --test scripts/test-lazy-history.mjs",
     "test:tool-media-stop-signal": "tsx --test scripts/test-tool-media-stop-signal.mjs",
+    "test:runtime-title-shutdown": "tsx --test scripts/test-runtime-title-shutdown-abort.mjs",
     "test:subagent-cache-breakpoints": "tsx --test scripts/test-subagent-cache-breakpoints.mjs",
     "test:promotion-lease": "tsx --test scripts/test-promotion-lease.mjs",
     "test:queue-item-delivery-toggle": "tsx --test scripts/test-queue-item-delivery-toggle.mjs",
