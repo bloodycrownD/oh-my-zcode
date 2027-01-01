@@ -45,6 +45,7 @@ import {
 import { ModelProviderSection } from "@/settings/ModelProviderSection.js";
 import { UsageStatsSection } from "@/settings/UsageStatsSection.js";
 import { SubagentsSection } from "@/settings/SubagentsSection.js";
+import { PersonalizationSection } from "@/settings/PersonalizationSection.js";
 import { ContextCompressionSection } from "@/settings/ContextCompressionSection.js";
 import { AutomationsSection } from "@/settings/AutomationsSection.js";
 
@@ -1288,6 +1289,11 @@ export function SettingsPage({
                           />
                         ) : activeSection === "contextCompression" ? (
                           <ContextCompressionSection contextWindowTokens={null} />
+                        ) : activeSection === "personalization" ? (
+                          <PersonalizationSection
+                            settingService={localHostServices.settingService}
+                            isDesktop={Boolean(isDesktop)}
+                          />
                         ) : activeSection === "automations" ? (
                           <AutomationsSection
                             workspacePath={activeWorkspacePath}
