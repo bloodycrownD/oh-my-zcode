@@ -54,6 +54,23 @@ export function getAppConfigDir(): string {
   return join(getZCodeDataRootDir(), "v2");
 }
 
+/**
+ * Agent 侧用户级默认指令（个性化）文件的 home 解析。
+ * 必须与 CLI adapter（apps/zcode-cli/packages/adapters/src/context/index.ts 的
+ * resolveUserHomeDir）保持完全一致：只认 HOME/USERPROFILE，否则回退 os.homedir()。
+ * 不得使用 ZCODE_DATA_BASE_DIR 或 ZCODE_DESKTOP_HOME_DIR：CLI 读取该文件时忽略它们，
+ * 否则设置页写入的文件和 Agent 实际读取的文件会分叉。
+ */
+export function resolveAgentUserInstructionsHomeDir(env: NodeJS.ProcessEnv = process.env): string {
+  const envHome = env.HOME?.trim() || env.USERPROFILE?.trim();
+  return envHome && envHome.length > 0 ? envHome : homedir();
+}
+
+/** `{home}/.omz/AGENTS.md`：用户自定义指令（个性化）的唯一事实源文件。 */
+export function getAgentUserInstructionsFilePath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(resolveAgentUserInstructionsHomeDir(env), ".omz", "AGENTS.md");
+}
+
 function readEnvValue(env: Record<string, string | undefined>, key: string): string | undefined {
   const direct = env[key]?.trim();
   if (direct) {

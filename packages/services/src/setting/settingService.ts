@@ -1,3 +1,4 @@
+/* oxlint-disable eslint(max-lines) -- 个性化用户指令的读写队列与设置迁移共享同一实例生命周期边界，避免拆散写入顺序契约。 */
 import { access, readFile, mkdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
@@ -7,14 +8,22 @@ import type {
   ProviderFamilyConnectionSelectionSettings,
 } from "@zcode/shared";
 import {
+  USER_INSTRUCTIONS_MAX_BYTES,
+  USER_INSTRUCTIONS_TOO_LARGE_ERROR_CODE,
   appSettingsPatchSchema,
   appSettingsSchema,
   formatLogPrefix,
   formatZodError,
 } from "@zcode/shared";
+import { atomicWritePrivateTextFile, withFileLock } from "@zcode/shared/node";
 import type { ISettingService } from "./setting.js";
 import { normalizeSettingsPatch } from "#src/setting/normalizeSettingsPatch.js";
-import { copyDataDirectory, getDataBaseDir, validateDataBaseDirTarget } from "../paths.js";
+import {
+  copyDataDirectory,
+  getAgentUserInstructionsFilePath,
+  getDataBaseDir,
+  validateDataBaseDirTarget,
+} from "../paths.js";
 import { isEffectiveDevelopmentNodeEnv } from "../runtime-tools/nodeEnv.js";
 import { maybeThrowInjectedFsFault } from "../fs/fsFaultInjection.js";
 import { atomicWriteText } from "../fs/atomicFileUtils.js";
@@ -255,6 +264,16 @@ export function createSettingServiceWithMigrations(): {
   let commitQueue = Promise.resolve();
   let writeQueueGeneration = 0;
 
+  // 个性化指令写入的进程内 FIFO 队列：atomicWritePrivateTextFile 只保证单次替换完整，
+  // 不保证多次保存的提交顺序——慢 IO 下旧写的 rename 可能晚于新写落地，用旧内容覆盖新内容。
+  // 队列保证队尾即最新草稿；读取先排空已接纳的写入，避免保存后立即重开分区读到旧内容。
+  let userInstructionsWriteQueue: Promise<unknown> = Promise.resolve();
+  const enqueueUserInstructionsWrite = <T>(write: () => Promise<T>): Promise<T> => {
+    const queued = userInstructionsWriteQueue.then(write, write);
+    userInstructionsWriteQueue = queued.catch(() => {});
+    return queued;
+  };
+
   const runSettingsCommit = async (commit: () => Promise<void>) => {
     const queued = commitQueue.then(commit, commit);
     commitQueue = queued.catch(() => {});
@@ -385,6 +404,48 @@ export function createSettingServiceWithMigrations(): {
       }
 
       return { path, created: !existedBefore };
+    },
+
+    async getUserInstructions(): Promise<{ content: string; filePath: string }> {
+      // 路径每次按当前环境解析（与 getSettingsFile 一致），测试会先改 HOME 再建/调用 service；
+      // 不能复用 resolveUserHomeDir()——它优先 ZCODE_DESKTOP_HOME_DIR，会与 CLI 实际读取路径分叉。
+      const userInstructionsFile = getAgentUserInstructionsFilePath();
+      // 读取等待已接纳的写入排空：保存后立即重开分区时不能把旧内容当基线。
+      await userInstructionsWriteQueue;
+      try {
+        const content = await readFile(userInstructionsFile, "utf8");
+        return { content, filePath: userInstructionsFile };
+      } catch (error) {
+        if (
+          error &&
+          typeof error === "object" &&
+          "code" in error &&
+          (error as { code?: string }).code === "ENOENT"
+        ) {
+          // 文件不存在等价于未配置个性化指令，不算错误。
+          return { content: "", filePath: userInstructionsFile };
+        }
+        throw error;
+      }
+    },
+
+    async saveUserInstructions(content: string): Promise<{ filePath: string }> {
+      const userInstructionsFile = getAgentUserInstructionsFilePath();
+      // 最终校验用与 CLI 读取一致的共享常量，防止其他 RPC 调用方绕过 UI 写入超限内容
+      // （Agent 只读前 100KB，超限保存会让用户误以为全部生效）。
+      if (Buffer.byteLength(content, "utf8") > USER_INSTRUCTIONS_MAX_BYTES) {
+        const error = new Error(`user instructions exceed ${USER_INSTRUCTIONS_MAX_BYTES} bytes`);
+        (error as Error & { code: string }).code = USER_INSTRUCTIONS_TOO_LARGE_ERROR_CODE;
+        throw error;
+      }
+      await enqueueUserInstructionsWrite(() =>
+        // withFileLock 自带进程内 FIFO（建目录在取锁前）与跨进程锁；
+        // atomicWritePrivateTextFile 固定 0600 并带 rename 重试，避免既有私有文件被放宽权限。
+        withFileLock(userInstructionsFile, () =>
+          atomicWritePrivateTextFile(userInstructionsFile, content),
+        ),
+      );
+      return { filePath: userInstructionsFile };
     },
   };
 
