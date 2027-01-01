@@ -3288,16 +3288,18 @@ function integratedTerminalShellToExecutionSelection(
   };
 }
 
-function resolveProtocolBashShellSelection(
+async function resolveProtocolBashShellSelection(
   context: ZCodeProtocolAgentServerContext,
   selection: IntegratedTerminalShellSelection | undefined,
-): ExecutionShellSelection {
+): Promise<ExecutionShellSelection> {
   const configuredSelection = integratedTerminalShellToExecutionSelection(selection);
-  return resolveEffectiveBashShellSelection({
-    env: context.deps.env ?? process.env,
-    override: configuredSelection,
-    platform: context.deps.platform ?? process.platform,
-  }).selection;
+  return (
+    await resolveEffectiveBashShellSelection({
+      env: context.deps.env ?? process.env,
+      override: configuredSelection,
+      platform: context.deps.platform ?? process.platform,
+    })
+  ).selection;
 }
 
 async function requestSessionRuntimePreferences(
@@ -3418,7 +3420,7 @@ async function resolveSessionStartupPreferences(
         "user-execution",
         trace,
       );
-      return resolveProtocolBashShellSelection(
+      return await resolveProtocolBashShellSelection(
         context,
         executionPreferences.integratedTerminalShell,
       );
