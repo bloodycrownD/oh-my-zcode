@@ -13,7 +13,6 @@ modules:
     managed: true
     requires: []
     publicEntrypoints:
-      - packages/shared/src/node/windowsGitBashDiscovery/index.ts
       - packages/shared/src/node/windowsGitBashDiscovery/contract.ts
     layers: { adapters: . }
     owner: runtime

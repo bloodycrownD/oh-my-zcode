@@ -6,5 +6,5 @@ export const windowsGitBashDiscoveryModule = {
   id: "windows-git-bash-discovery",
   requires: [],
   provides: ["windows-git-bash-discovery"],
-  publicEntrypoints: ["index.ts", "contract.ts"],
+  publicEntrypoints: ["contract.ts"],
 } as const;
