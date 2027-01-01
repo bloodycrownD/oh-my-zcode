@@ -35,3 +35,15 @@ assistant:
 
 assistant:
 对用户追问的回答：Session Control 是给模型的跨会话操作工具（8 个通用 + 4 个桌面），移植中偏高，App 位置依赖 omz 没有的反向 RPC 与 Host 扩展体系；Context composition 是「这次请求 token 花在哪」的明细分类，核心分类器中等、协议暴露难；Windows 原生支撑分三块，Git Bash 发现易、运行时宿主中偏高、入口 shim 依附预装工具体系不建议。MCP 增强只有传输错误分类、资源订阅、Node fallback 自包含；指令文件与提示快照挂在大改的上下文公告系统上，中等；回合稳定性里只有中断标记、隐藏提醒持久化、复读守卫是通用修复，其余绑定已移除能力。
+
+user:
+先 electron 测试吧。
+
+assistant:
+隔离环境（临时 HOME + `ZCODE_DESKTOP_USER_DATA_DIR`，dev 实例自带 9229）实机验收个性化：入口、防抖落盘、切走保留、失焦保存、写入失败 toast + 回滚、超限提示，全部通过。四条缺陷修复未实机验证（边界路径）。收尾按仓库路径前缀匹配关掉 Electron，再按命令行确认后关掉 vite/tsup/concurrently。
+
+user:
+把 git 那个优化加上吧，它比较简单。
+
+assistant:
+理解为 Windows Git Bash 发现（非默认目录下找 bash.exe）。上游模块 280 行在 `packages/shared`，自包含；omz 有两份重复的同步查找（CLI Bash 工具、集成终端）。发现是异步的（要调 PowerShell 读注册表），因此 `resolveEffectiveBashShellSelection`、`resolveExecutionCommand`、`resolveProtocolBashShellSelection`、`resolveDefaultShellSelection` 改为 async；调用点都在异步上下文内（`prepareChildSpawn` 等），没有额外扩散。子代理实现 4 个提交 + 我改正模块公开入口 1 个提交（上游清单登记了不存在的 index.ts）。测试：共享 51 例、服务 3 例、适配器 4 例，登记进 test:v4-perf。门禁：根 typecheck 通过、架构检查 0/0、改动文件零 lint 告警。实机：本机 Scoop Git 在 E 盘，新发现返回 `E:\App\Scoop\apps\git\2.45.1\bin\bash.exe`；旧逻辑在本机恰好也能命中，漏检场景靠用例覆盖。行为差异：非固定目录要求 `bin\bash.exe`+`cmd\git.exe`+`git-bash.exe` 三件套；PATH 首个 git 无 Bash 时继续向后找。提交：bab319e4、480a59f0、b8c76eee、db78c8f7、2bf0e7b2。
